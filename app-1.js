@@ -12,7 +12,7 @@ const CENTRE = [43.7696, 11.2558];
    leur teinte, pour le jour où elles reviendraient. Deux noms présents ensemble pour une même teinte : le premier
    dans l'ordre alphabétique la garde. Une catégorie d'un autre nom, ou la seconde, prend une teinte restée libre. */
 const COULEURS = ['#951B2F', '#55005C', '#C84E00', '#2A2320', '#118283', '#18531E', '#DA0CA7', '#8A741F'];
-const COULEUR_DE = { eglises: 0, musees: 1, restaurants: 2, palais: 2, monuments: 3, bars: 4, 'tours et ponts': 4, 'plein air': 5, environs: 6 };
+const COULEUR_DE = { eglises: 0, musees: 1, restaurants: 2, palais: 2, monuments: 3, bars: 4, 'tours et ponts': 4, 'plein air': 5, environs: 6, 'restaurants et bars': 7 };
 const SERVICE_ITINERAIRE = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
 const METRES_PAR_MINUTE = 75; // marche, pour l'estimation en ligne droite
 
