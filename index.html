@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Guide de Florence</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#F6EFE3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Florence">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+/* 00-base.css */
+:root{
+  --creme:#F6EFE3; --encre:#2A2320; --gris:#6E645C; --trait:#E2D6C3;
+  --terre:#B4472E; --bleu:#2F6FDB;
+  --serif:Georgia,"Times New Roman",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --bas:env(safe-area-inset-bottom,0px); --haut:env(safe-area-inset-top,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--creme);color:var(--encre);font-family:var(--sans);font-size:16px}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+#map{position:fixed;inset:0;height:100dvh;background:#E9E2D4;z-index:0}
+.leaflet-control-attribution{font-size:10px;background:rgba(246,239,227,.85)!important;margin-bottom:calc(84px + var(--bas))!important}
+
+/* Barre des catégories, en haut */
+#filtres{position:fixed;top:0;left:0;right:0;z-index:500;display:flex;gap:8px;overflow-x:auto;
+  padding:calc(10px + var(--haut)) 12px 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#filtres::-webkit-scrollbar{display:none}
+.puce{flex:none;display:flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:20px;
+  background:var(--creme);border:1px solid var(--trait);box-shadow:0 1px 4px rgba(42,35,32,.18);font-size:14px;font-weight:600;white-space:nowrap}
+.puce i{width:11px;height:11px;border-radius:50%;flex:none}
+.puce[aria-pressed="true"]{background:var(--encre);color:var(--creme);border-color:var(--encre)}
+
+/* Bandeau lieux d'essai */
+#essai{position:fixed;left:12px;right:64px;top:calc(62px + var(--haut));z-index:500;display:none;
+  padding:7px 11px;border-radius:10px;background:#FFF3C9;border:1px solid #E5CC7A;font-size:12.5px;line-height:1.3}
+
+/* Bouton position */
+#moi{position:fixed;right:12px;top:calc(62px + var(--haut));z-index:500;width:46px;height:46px;border-radius:50%;
+  background:var(--creme);border:1px solid var(--trait);box-shadow:0 1px 5px rgba(42,35,32,.25);display:grid;place-items:center}
+#moi svg{width:22px;height:22px;stroke:var(--gris);fill:none;stroke-width:2}
+#moi.ok svg{stroke:var(--bleu)}
+
+/* Barre du bas */
+#barre{position:fixed;left:0;right:0;bottom:0;z-index:600;display:flex;gap:10px;align-items:center;
+  padding:10px 12px calc(10px + var(--bas));background:var(--creme);border-top:1px solid var(--trait);box-shadow:0 -2px 10px rgba(42,35,32,.12)}
+#autour{flex:1;min-height:50px;border-radius:14px;background:var(--terre);color:#fff;font-weight:700;font-size:16px;letter-spacing:.1px}
+#autour:active{filter:brightness(.92)}
+#rayons{display:flex;border:1px solid var(--trait);border-radius:14px;overflow:hidden;background:#fff}
+#rayons button{min-width:52px;min-height:50px;padding:0 8px;font-size:13.5px;font-weight:600;color:var(--gris)}
+#rayons button+button{border-left:1px solid var(--trait)}
+#rayons button[aria-pressed="true"]{background:var(--encre);color:var(--creme)}
+
+/* Panneau du bas : liste, fiche, itinéraire */
+#panneau{position:fixed;left:0;right:0;bottom:var(--barre,71px);z-index:550;max-height:52dvh;display:none;flex-direction:column;
+  background:var(--creme);border-radius:18px 18px 0 0;box-shadow:0 -4px 22px rgba(42,35,32,.28)}
+#panneau.ouvert{display:flex}
+#entete{display:flex;align-items:flex-start;gap:10px;padding:14px 14px 10px 18px;border-bottom:1px solid var(--trait)}
+#bloc-titre{flex:1;min-width:0}
+#titre{margin:0;font-family:var(--serif);font-size:20px;line-height:1.2;font-weight:700}
+#sous{margin:4px 0 0;font-size:13px;color:var(--gris)}
+#sous:empty{display:none}
+#fermer{flex:none;width:40px;height:40px;border-radius:50%;background:#fff;border:1px solid var(--trait);font-size:20px;line-height:1}
+#corps{overflow-y:auto;-webkit-overflow-scrolling:touch;padding:6px 18px 16px}
+.ligne{display:flex;align-items:center;gap:12px;width:100%;min-height:56px;padding:8px 0;text-align:left;border-bottom:1px solid var(--trait)}
+.ligne:last-child{border-bottom:0}
+.ligne i{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px rgba(42,35,32,.25)}
+.ligne b{display:block;font-size:15.5px;font-weight:600}
+.ligne span{display:block;font-size:12.5px;color:var(--gris)}
+.ligne em{margin-left:auto;flex:none;font-style:normal;font-weight:700;font-size:14px}
+.vide{padding:18px 0;color:var(--gris);font-size:14.5px;line-height:1.45}
+.cat{display:inline-flex;align-items:center;gap:7px;margin:10px 0 2px;font-size:13px;font-weight:600;color:var(--gris)}
+.cat i{width:11px;height:11px;border-radius:50%}
+.desc{margin:10px 0 14px;font-size:15.5px;line-height:1.5;white-space:pre-line}
+dl{margin:0 0 14px;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:14.5px;line-height:1.4}
+dt{font-weight:700}
+dd{margin:0;white-space:pre-line}
+dd.manque{color:var(--gris);font-style:italic}
+.action{display:block;width:100%;min-height:50px;border-radius:14px;background:var(--encre);color:var(--creme);font-weight:700;font-size:15.5px}
+.action[disabled]{background:#CFC6B8;color:#fff}
+.action.clair{background:#fff;color:var(--encre);border:1px solid var(--trait);margin-top:8px}
+.note{margin:8px 0 0;font-size:12.5px;color:var(--gris);line-height:1.4}
+#trajet{font-size:15px;line-height:1.45;margin:10px 0 12px}
+#trajet b{font-size:19px}
+
+/* Pastilles */
+.pastille{width:26px;height:26px;border-radius:50%;border:3px solid #fff;box-shadow:0 1px 5px rgba(42,35,32,.55)}
+.pastille.choisie{transform:scale(1.35);box-shadow:0 0 0 3px var(--encre),0 2px 8px rgba(42,35,32,.6)}
+.point-moi{width:18px;height:18px;border-radius:50%;background:var(--bleu);border:3px solid #fff;box-shadow:0 0 0 2px rgba(47,111,219,.35),0 1px 4px rgba(0,0,0,.4)}
+
+#message{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(88px + var(--bas));z-index:900;max-width:88vw;
+  padding:10px 14px;border-radius:12px;background:var(--encre);color:var(--creme);font-size:14px;line-height:1.35;display:none;text-align:center}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<nav id="filtres" aria-label="Catégories"></nav>
+<div id="essai">Lieux d'essai. Positions approximatives, horaires et prix non renseignés.</div>
+<button id="moi" aria-label="Me situer sur la carte">
+  <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+</button>
+
+<div id="barre">
+  <button id="autour">Autour de moi</button>
+  <div id="rayons" role="group" aria-label="Rayon">
+    <button data-r="200" aria-pressed="true">200 m</button>
+    <button data-r="500" aria-pressed="false">500 m</button>
+    <button data-r="1000" aria-pressed="false">1 km</button>
+  </div>
+</div>
+
+<section id="panneau" aria-live="polite">
+  <div id="entete">
+    <div id="bloc-titre"><h1 id="titre"></h1><p id="sous"></p></div>
+    <button id="fermer" aria-label="Fermer">×</button>
+  </div>
+  <div id="corps"></div>
+</section>
+
+<div id="message" role="status"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+/* ===== 00-noyau.js ===== */
+/* Guide de Florence. Les lieux sont dans lieux.json, rien d'autre à modifier pour mettre la data à jour. */
+
+const CENTRE = [43.7696, 11.2558];
+const COULEURS = ['#B4472E', '#2E5A88', '#5F6F3A', '#C8902B', '#7A3E65', '#2D7F7A', '#8A5A3C', '#555B66'];
+const SERVICE_ITINERAIRE = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
+const METRES_PAR_MINUTE = 75; // marche, pour l'estimation en ligne droite
+
+const $ = id => document.getElementById(id);
+const etat = {
+  lieux: [], couleur: {}, filtre: null, rayon: 200,
+  moi: null, precision: null, geoRefusee: false,
+  choisi: null, zone: null, trace: null, autourActif: false,
+};
+const marqueurs = new Map();
+
+/* Outils */
+function distance(a, b) { // mètres, formule de haversine
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b[0] - a[0]) * rad, dLon = (b[1] - a[1]) * rad;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function texteDistance(m) {
+  return m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
+}
+function texteDuree(minutes) {
+  const m = Math.max(1, Math.round(minutes));
+  return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
+}
+function el(balise, classe, texte) {
+  const e = document.createElement(balise);
+  if (classe) e.className = classe;
+  if (texte != null) e.textContent = texte;
+  return e;
+}
+let minuterie;
+function message(texte) {
+  const m = $('message');
+  m.textContent = texte; m.style.display = 'block';
+  clearTimeout(minuterie); minuterie = setTimeout(() => (m.style.display = 'none'), 4200);
+}
+const visibles = () => etat.lieux.filter(l => !etat.filtre || l.categorie === etat.filtre);
+
+/* ===== 05-carte.js ===== */
+/* Carte : création et fond de carte. */
+const carte = L.map('map', { zoomControl: false }).setView(CENTRE, 15);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+}).addTo(carte);
+
+/* ===== 10-pastilles.js ===== */
+/* Pastilles et filtres de catégories. */
+function icone(lieu, choisie) {
+  return L.divIcon({
+    className: '', iconSize: [26, 26], iconAnchor: [13, 13],
+    html: `<div class="pastille${choisie ? ' choisie' : ''}" style="background:${etat.couleur[lieu.categorie]}"></div>`,
+  });
+}
+function dessinerPastilles() {
+  marqueurs.forEach(m => m.remove()); marqueurs.clear();
+  visibles().forEach(lieu => {
+    const m = L.marker([lieu.lat, lieu.lon], { icon: icone(lieu, lieu === etat.choisi), title: lieu.nom, keyboard: false })
+      .addTo(carte).on('click', () => ouvrirFiche(lieu));
+    marqueurs.set(lieu.id, m);
+  });
+}
+function dessinerFiltres() {
+  const nav = $('filtres'); nav.textContent = '';
+  const ajouter = (nom, couleur) => {
+    const b = el('button', 'puce');
+    if (couleur) { const i = el('i'); i.style.background = couleur; b.append(i); }
+    b.append(nom || 'Tout');
+    b.setAttribute('aria-pressed', String(etat.filtre === nom));
+    b.onclick = () => { etat.filtre = nom; dessinerFiltres(); dessinerPastilles(); if (etat.autourActif) autourDeMoi(); };
+    nav.append(b);
+  };
+  ajouter(null);
+  Object.keys(etat.couleur).forEach(c => ajouter(c, etat.couleur[c]));
+}
+
+/* ===== 15-panneau.js ===== */
+/* Panneau du bas : ouverture, fermeture, cadrage de la carte au-dessus du panneau. */
+function ouvrirPanneau(titre, sous) {
+  $('titre').textContent = titre; $('sous').textContent = sous || '';
+  $('corps').textContent = ''; $('corps').scrollTop = 0;
+  $('panneau').classList.add('ouvert');
+  return $('corps');
+}
+function fermerPanneau() {
+  $('panneau').classList.remove('ouvert');
+  choisir(null); effacerTrace();
+  if (etat.zone) { etat.zone.remove(); etat.zone = null; }
+  etat.autourActif = false;
+}
+$('fermer').onclick = fermerPanneau;
+
+function choisir(lieu) {
+  const avant = etat.choisi; etat.choisi = lieu;
+  [avant, lieu].forEach(l => { if (l && marqueurs.has(l.id)) marqueurs.get(l.id).setIcon(icone(l, l === lieu)).setZIndexOffset(l === lieu ? 500 : 0); });
+}
+
+function basOccupe() {
+  return $('barre').offsetHeight + ($('panneau').classList.contains('ouvert') ? $('panneau').offsetHeight : 0);
+}
+function cadrer(limites) {
+  carte.fitBounds(limites, { paddingTopLeft: [24, 80], paddingBottomRight: [24, basOccupe() + 16], maxZoom: 18 });
+}
+
+/* ===== 20-position.js ===== */
+/* Position GPS. */
+let pointMoi, cercleMoi, suivi = null;
+function afficherMoi() {
+  if (!etat.moi) return;
+  if (!pointMoi) {
+    cercleMoi = L.circle(etat.moi, { radius: etat.precision || 0, color: '#2F6FDB', weight: 1, fillOpacity: .1, interactive: false }).addTo(carte);
+    pointMoi = L.marker(etat.moi, { icon: L.divIcon({ className: '', iconSize: [18, 18], iconAnchor: [9, 9], html: '<div class="point-moi"></div>' }), interactive: false, zIndexOffset: 1000 }).addTo(carte);
+  } else {
+    pointMoi.setLatLng(etat.moi); cercleMoi.setLatLng(etat.moi).setRadius(etat.precision || 0);
+  }
+  $('moi').classList.add('ok');
+}
+let attente = [];
+function prevenir(err) { const a = attente; attente = []; a.forEach(f => f(err)); }
+function suivrePosition(apres) {
+  if (!navigator.geolocation) { message('Ce navigateur ne donne pas la position.'); if (apres) apres({ code: 0 }); return; }
+  if (etat.moi) { if (apres) apres(); return; }
+  if (apres) attente.push(apres);
+  if (suivi !== null) return;
+  suivi = navigator.geolocation.watchPosition(p => {
+    etat.moi = [p.coords.latitude, p.coords.longitude]; etat.precision = p.coords.accuracy; etat.geoRefusee = false;
+    afficherMoi(); prevenir();
+  }, err => {
+    if (err.code === 1) { etat.geoRefusee = true; navigator.geolocation.clearWatch(suivi); suivi = null; }
+    prevenir(err);
+  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+}
+$('moi').onclick = () => {
+  if (etat.moi) { carte.setView(etat.moi, Math.max(carte.getZoom(), 17)); return; }
+  message('Recherche de ta position…');
+  suivrePosition(err => {
+    if (etat.moi) carte.setView(etat.moi, 17);
+    else message(err && err.code === 1 ? 'Position refusée. Autorise la localisation pour ce site dans les réglages du navigateur.' : 'Position introuvable pour l\'instant.');
+  });
+};
+
+/* ===== 30-autour.js ===== */
+/* Autour de moi : liste des lieux dans le rayon. */
+function autourDeMoi() {
+  const centre = etat.moi || [carte.getCenter().lat, carte.getCenter().lng];
+  const trouves = visibles().map(l => ({ lieu: l, d: distance(centre, [l.lat, l.lon]) }))
+    .filter(x => x.d <= etat.rayon).sort((a, b) => a.d - b.d);
+
+  choisir(null); effacerTrace(); etat.autourActif = true;
+  if (etat.zone) etat.zone.remove();
+  etat.zone = L.circle(centre, { radius: etat.rayon, color: '#B4472E', weight: 2, dashArray: '6 6', fillOpacity: .06, interactive: false }).addTo(carte);
+
+  const rayon = texteDistance(etat.rayon);
+  const sous = (etat.moi ? '' : 'Position indisponible : recherche autour du centre de la carte. ') +
+    (trouves.length ? trouves.length + (trouves.length > 1 ? ' lieux' : ' lieu') + ', du plus proche au plus loin.' : '');
+  const corps = ouvrirPanneau((etat.moi ? 'Autour de moi, ' : 'Autour du centre, ') + rayon, sous);
+
+  if (!trouves.length) corps.append(el('p', 'vide', 'Aucun lieu dans un rayon de ' + rayon + '. Essaie un rayon plus large avec les boutons du bas.'));
+  trouves.forEach(({ lieu, d }) => {
+    const b = el('button', 'ligne');
+    const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
+    const t = el('div'); t.append(el('b', '', lieu.nom), el('span', '', lieu.categorie));
+    b.append(i, t, el('em', '', texteDistance(d)));
+    b.onclick = () => ouvrirFiche(lieu, true);
+    corps.append(b);
+  });
+  cadrer(etat.zone.getBounds());
+}
+$('autour').onclick = () => {
+  if (etat.moi || etat.geoRefusee) { autourDeMoi(); return; }
+  message('Recherche de ta position…');
+  suivrePosition(() => autourDeMoi());
+};
+$('rayons').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  etat.rayon = Number(b.dataset.r);
+  document.querySelectorAll('#rayons button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  if (etat.autourActif) autourDeMoi();
+};
+
+/* ===== 40-fiche.js ===== */
+/* Fiche d'un lieu. */
+function ouvrirFiche(lieu, depuisListe) {
+  effacerTrace(); choisir(lieu);
+  if (!depuisListe && etat.zone) { etat.zone.remove(); etat.zone = null; }
+  etat.autourActif = false;
+  const d = etat.moi ? distance(etat.moi, [lieu.lat, lieu.lon]) : null;
+  const corps = ouvrirPanneau(lieu.nom, d != null ? 'À ' + texteDistance(d) + ' de toi, à vol d\'oiseau' : '');
+
+  const cat = el('div', 'cat'); const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
+  cat.append(i, lieu.categorie); corps.append(cat);
+  if (lieu.description) corps.append(el('p', 'desc', lieu.description));
+
+  const dl = el('dl');
+  [['Horaires', lieu.horaires], ['Prix', lieu.prix]].forEach(([nom, valeur]) => {
+    dl.append(el('dt', '', nom), el('dd', valeur ? '' : 'manque', valeur || 'Non renseigné'));
+  });
+  corps.append(dl);
+
+  const b = el('button', 'action', 'Itinéraire à pied');
+  b.onclick = () => itineraire(lieu, b);
+  corps.append(b);
+  if (depuisListe) {
+    const r = el('button', 'action clair', 'Retour à la liste');
+    r.onclick = autourDeMoi; corps.append(r);
+  }
+  const z = carte.getZoom();
+  carte.panTo(carte.unproject(carte.project([lieu.lat, lieu.lon], z).add([0, basOccupe() / 2 - 30]), z));
+}
+
+/* ===== 50-itineraire.js ===== */
+/* Itinéraire à pied. */
+function effacerTrace() { if (etat.trace) { etat.trace.remove(); etat.trace = null; } }
+
+async function itineraire(lieu, bouton) {
+  if (!etat.moi) {
+    bouton.disabled = true; bouton.textContent = 'Recherche de ta position…';
+    suivrePosition(err => {
+      bouton.disabled = false; bouton.textContent = 'Itinéraire à pied';
+      if (etat.moi) itineraire(lieu, bouton);
+      else message(err && err.code === 1 ? 'Position refusée : l\'itinéraire a besoin de ta localisation.' : 'Position introuvable pour l\'instant.');
+    });
+    return;
+  }
+  bouton.disabled = true; bouton.textContent = 'Calcul de l\'itinéraire…';
+  const depart = etat.moi.slice(), arrivee = [lieu.lat, lieu.lon];
+  let points, metres, minutes, parLesRues = true;
+  try {
+    const arret = new AbortController(); const delai = setTimeout(() => arret.abort(), 9000);
+    const url = `${SERVICE_ITINERAIRE}${depart[1]},${depart[0]};${arrivee[1]},${arrivee[0]}?overview=full&geometries=geojson`;
+    const rep = await fetch(url, { signal: arret.signal }); clearTimeout(delai);
+    const json = await rep.json();
+    const route = json && json.routes && json.routes[0];
+    if (!rep.ok || json.code !== 'Ok' || !route) throw new Error('pas de route');
+    points = route.geometry.coordinates.map(c => [c[1], c[0]]);
+    metres = route.distance; minutes = route.duration / 60;
+  } catch (e) {
+    parLesRues = false; points = [depart, arrivee];
+    metres = distance(depart, arrivee); minutes = metres / METRES_PAR_MINUTE;
+  }
+  effacerTrace();
+  etat.trace = L.polyline(points, { color: '#2F6FDB', weight: 5, opacity: .85, dashArray: parLesRues ? null : '4 10', lineCap: 'round', interactive: false }).addTo(carte);
+
+  const corps = ouvrirPanneau('Vers ' + lieu.nom, parLesRues ? 'Itinéraire à pied par les rues' : 'Ligne droite : le service d\'itinéraire ne répond pas');
+  const p = el('p'); p.id = 'trajet';
+  p.append(el('b', '', texteDistance(metres)), ', environ ' + texteDuree(minutes) + ' à pied');
+  corps.append(p);
+  const f = el('button', 'action', 'Voir la fiche'); f.onclick = () => ouvrirFiche(lieu);
+  const x = el('button', 'action clair', 'Effacer l\'itinéraire'); x.onclick = fermerPanneau;
+  corps.append(f, x);
+  if (!parLesRues) corps.append(el('p', 'note', 'Distance à vol d\'oiseau, durée estimée. Le trajet réel par les rues est plus long.'));
+  cadrer(etat.trace.getBounds());
+}
+
+/* ===== 90-demarrage.js ===== */
+/* Démarrage : chargement des lieux. */
+fetch('lieux.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
+  etat.lieux = (data.lieux || []).filter(l => Number.isFinite(l.lat) && Number.isFinite(l.lon) && l.nom)
+    .map((l, n) => ({ ...l, id: l.id || 'lieu-' + n, categorie: l.categorie || 'Autre' }));
+  [...new Set(etat.lieux.map(l => l.categorie))].forEach((c, n) => (etat.couleur[c] = COULEURS[n % COULEURS.length]));
+  if (data.essai) $('essai').style.display = 'block';
+  dessinerFiltres(); dessinerPastilles();
+}).catch(() => message('Les lieux n\'ont pas pu être chargés. Recharge la page.'));
+
+const caler = () => document.documentElement.style.setProperty('--barre', $('barre').offsetHeight + 'px');
+caler(); addEventListener('resize', caler);
+suivrePosition();
+</script>
+</body>
+</html>
