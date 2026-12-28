@@ -54,7 +54,7 @@ function ouvrirFiche(lieu, depuisListe) {
 
   const adresse = adresseSource(lieu.source);
   if (adresse) {
-    const a = el('a', 'source', /^(restaurants?|bars?)$/i.test(lieu.categorie) ? 'Site' : 'Source'); // un restaurant ou un bar : le lien mène au site de la maison
+    const a = el('a', 'source', /^(restaurants?|bars?|restaurants et bars)$/i.test(lieu.categorie) ? 'Site' : 'Source'); // un restaurant ou un bar : le lien mène au site de la maison
     a.href = adresse; a.target = '_blank'; a.rel = 'noopener noreferrer';
     corps.append(a);
   }
