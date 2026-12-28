@@ -226,6 +226,23 @@ dl.infos{display:block;margin:12px 0 0;padding-top:2px;border-top:1px solid var(
 .iti-boutons{display:flex;gap:8px}
 .iti-boutons .action,.iti-boutons .action.clair{flex:1 1 0;width:auto;min-width:0;min-height:48px;margin:0;padding:0 6px;font-size:15px}
 .iti-arrivee svg{display:block;overflow:visible;filter:drop-shadow(0 2px 3px rgba(42,35,32,.5))}
+
+/* 60-recherche.css */
+/* Barre de recherche en haut de l'écran. Tout ce qui est calé sur --haut descend d'autant. */
+:root{--haut:calc(env(safe-area-inset-top,0px) + 54px)}
+#recherche{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 8px);z-index:520;display:flex;gap:8px;height:46px}
+#boite-recherche{flex:1;min-width:0;position:relative;display:flex}
+#champ-recherche{flex:1;min-width:0;height:46px;border-radius:23px;border:1px solid var(--trait);background:var(--creme);
+  box-shadow:0 1px 5px rgba(42,35,32,.25);padding:0 44px 0 18px;font:inherit;font-size:16px;color:var(--encre);outline:none;-webkit-appearance:none;appearance:none}
+#champ-recherche::placeholder{color:var(--gris)}
+#champ-recherche::-webkit-search-cancel-button{display:none}
+#champ-recherche:focus{border-color:var(--encre)}
+#effacer-recherche{position:absolute;right:1px;top:1px;width:44px;height:44px;border-radius:50%;font-size:22px;line-height:1;color:var(--gris)}
+#bouton-liste{flex:none;height:46px;padding:0 18px;border-radius:23px;background:var(--encre);color:var(--creme);font-weight:700;font-size:15px;
+  box-shadow:0 1px 5px rgba(42,35,32,.25)}
+#suggestions{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 60px);z-index:800;max-height:min(56vh,420px);overflow-y:auto;
+  -webkit-overflow-scrolling:touch;background:var(--creme);border:1px solid var(--trait);border-radius:16px;box-shadow:0 6px 22px rgba(42,35,32,.3);padding:2px 14px}
+#suggestions[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -260,7 +277,7 @@ dl.infos{display:block;margin:12px 0 0;padding-top:2px;border-top:1px solid var(
      et son greffon Leaflet. En différé : l'appli démarre sans les attendre et s'en passe s'ils manquent (05-carte.js). -->
 <script defer src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
 <script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
-<script src="app-1.js?v=12281245"></script>
-<script src="app-2.js?v=12281245"></script>
+<script src="app-1.js?v=12281321"></script>
+<script src="app-2.js?v=12281321"></script>
 </body>
 </html>
