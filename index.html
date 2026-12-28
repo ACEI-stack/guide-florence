@@ -9,7 +9,6 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Florence">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css">
 <style>
 /* 00-base.css */
 :root{
@@ -23,30 +22,33 @@
 html,body{margin:0;height:100%;overflow:hidden;background:var(--creme);color:var(--encre);font-family:var(--sans);font-size:16px}
 button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
 #map{position:fixed;inset:0;height:100dvh;background:#E9E2D4;z-index:0}
-.leaflet-control-attribution{font-size:10px;background:rgba(246,239,227,.85)!important;margin-bottom:calc(84px + var(--bas))!important}
+.leaflet-control-attribution{font-size:10px;background:rgba(246,239,227,.85)!important;margin-bottom:calc(var(--barre,67px) + 4px)!important}
 
-/* Barre des catégories, en haut */
-#filtres{position:fixed;top:0;left:0;right:0;z-index:500;display:flex;gap:8px;overflow-x:auto;
-  padding:calc(10px + var(--haut)) 12px 10px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
-#filtres::-webkit-scrollbar{display:none}
+/* Barre des catégories, en haut : « Tout » figée à gauche, puis la ligne des catégories, qui défile seule */
+#filtres{position:fixed;top:0;left:0;right:0;z-index:500;display:flex;min-height:calc(56px + var(--haut))} /* hauteur tenue même avant l'arrivée des lieux : les avis se placent dessous */
+#filtres .tout{margin:calc(6px + var(--haut)) 0 6px max(12px,env(safe-area-inset-left,0px))}
+#filtres .defile{position:relative;flex:1;min-width:0;display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;margin-left:8px;
+  padding:calc(6px + var(--haut)) max(12px,env(safe-area-inset-right,0px)) 6px 0;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+#filtres .defile::-webkit-scrollbar{display:none}
 .puce{flex:none;display:flex;align-items:center;gap:7px;min-height:40px;padding:0 14px;border-radius:20px;
   background:var(--creme);border:1px solid var(--trait);box-shadow:0 1px 4px rgba(42,35,32,.18);font-size:14px;font-weight:600;white-space:nowrap}
 .puce i{width:11px;height:11px;border-radius:50%;flex:none}
 .puce[aria-pressed="true"]{background:var(--encre);color:var(--creme);border-color:var(--encre)}
 
 /* Bandeau lieux d'essai */
-#essai{position:fixed;left:12px;right:64px;top:calc(62px + var(--haut));z-index:500;display:none;
-  padding:7px 11px;border-radius:10px;background:#FFF3C9;border:1px solid #E5CC7A;font-size:12.5px;line-height:1.3}
+#essai{position:fixed;left:12px;right:12px;top:calc(60px + var(--haut));z-index:500;display:none;
+  padding:7px 11px;border-radius:10px;background:#FFF3C9;border:1px solid #E5CC7A;font-size:13px;line-height:1.3}
 
-/* Bouton position */
-#moi{position:fixed;right:12px;top:calc(62px + var(--haut));z-index:500;width:46px;height:46px;border-radius:50%;
+/* Bouton position : en bas à droite, sous le pouce, juste au-dessus de la barre du bas ou du panneau ouvert (--volet,
+   posée par calerVolet) */
+#moi{position:fixed;right:max(12px,env(safe-area-inset-right,0px));bottom:calc(var(--barre,67px) + var(--volet,0px) + 12px);z-index:500;width:46px;height:46px;border-radius:50%;
   background:var(--creme);border:1px solid var(--trait);box-shadow:0 1px 5px rgba(42,35,32,.25);display:grid;place-items:center}
 #moi svg{width:22px;height:22px;stroke:var(--gris);fill:none;stroke-width:2}
 #moi.ok svg{stroke:var(--bleu)}
 
 /* Barre du bas */
 #barre{position:fixed;left:0;right:0;bottom:0;z-index:600;display:flex;gap:10px;align-items:center;
-  padding:10px 12px calc(10px + var(--bas));background:var(--creme);border-top:1px solid var(--trait);box-shadow:0 -2px 10px rgba(42,35,32,.12)}
+  padding:8px 12px calc(8px + var(--bas));background:var(--creme);border-top:1px solid var(--trait);box-shadow:0 -2px 10px rgba(42,35,32,.12)}
 #autour{flex:1;min-height:50px;border-radius:14px;background:var(--terre);color:#fff;font-weight:700;font-size:16px;letter-spacing:.1px}
 #autour:active{filter:brightness(.92)}
 #rayons{display:flex;border:1px solid var(--trait);border-radius:14px;overflow:hidden;background:#fff}
@@ -55,7 +57,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 #rayons button[aria-pressed="true"]{background:var(--encre);color:var(--creme)}
 
 /* Panneau du bas : liste, fiche, itinéraire */
-#panneau{position:fixed;left:0;right:0;bottom:var(--barre,71px);z-index:550;max-height:52dvh;display:none;flex-direction:column;
+#panneau{position:fixed;left:0;right:0;bottom:var(--barre,67px);z-index:550;max-height:52dvh;display:none;flex-direction:column;
   background:var(--creme);border-radius:18px 18px 0 0;box-shadow:0 -4px 22px rgba(42,35,32,.28)}
 #panneau.ouvert{display:flex}
 #entete{display:flex;align-items:flex-start;gap:10px;padding:14px 14px 10px 18px;border-bottom:1px solid var(--trait)}
@@ -69,7 +71,7 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 .ligne:last-child{border-bottom:0}
 .ligne i{width:14px;height:14px;border-radius:50%;flex:none;border:2px solid #fff;box-shadow:0 0 0 1px rgba(42,35,32,.25)}
 .ligne b{display:block;font-size:15.5px;font-weight:600}
-.ligne span{display:block;font-size:12.5px;color:var(--gris)}
+.ligne span{display:block;font-size:13px;color:var(--gris)}
 .ligne em{margin-left:auto;flex:none;font-style:normal;font-weight:700;font-size:14px}
 .vide{padding:18px 0;color:var(--gris);font-size:14.5px;line-height:1.45}
 .cat{display:inline-flex;align-items:center;gap:7px;margin:10px 0 2px;font-size:13px;font-weight:600;color:var(--gris)}
@@ -78,9 +80,8 @@ button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:poin
 dl{margin:0 0 14px;display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:14.5px;line-height:1.4}
 dt{font-weight:700}
 dd{margin:0;white-space:pre-line}
-dd.manque{color:var(--gris);font-style:italic}
 .action{display:block;width:100%;min-height:50px;border-radius:14px;background:var(--encre);color:var(--creme);font-weight:700;font-size:15.5px}
-.action[disabled]{background:#CFC6B8;color:#fff}
+.action[disabled]{background:#CFC6B8;color:var(--encre)} /* en attente : texte sombre, lisible sur le beige */
 .action.clair{background:#fff;color:var(--encre);border:1px solid var(--trait);margin-top:8px}
 .note{margin:8px 0 0;font-size:12.5px;color:var(--gris);line-height:1.4}
 #trajet{font-size:15px;line-height:1.45;margin:10px 0 12px}
@@ -89,14 +90,18 @@ dd.manque{color:var(--gris);font-style:italic}
 /* Point de position (les pastilles des lieux sont dans 10-pastilles.css) */
 .point-moi{width:18px;height:18px;border-radius:50%;background:var(--bleu);border:3px solid #fff;box-shadow:0 0 0 2px rgba(47,111,219,.35),0 1px 4px rgba(0,0,0,.4)}
 
-#message{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(88px + var(--bas));z-index:900;width:max-content;max-width:88vw;
+#message{position:fixed;left:50%;transform:translateX(-50%);top:calc(64px + var(--haut));z-index:900;width:max-content;max-width:88vw;
   padding:10px 14px;border-radius:12px;background:var(--encre);color:var(--creme);font-size:14px;line-height:1.35;display:none;text-align:center;
   pointer-events:none} /* le message ne prend jamais le toucher : un bouton passé dessous reste utilisable */
 
-/* Bouton de choix du fond de carte, sous le bouton de position */
-#fond{position:fixed;right:12px;top:calc(120px + var(--haut));z-index:500;width:46px;height:46px;border-radius:50%;
+/* Bouton de choix du fond de carte : juste au-dessus du bouton de position, et à sa gauche quand le panneau en grande
+   hauteur ne laisse plus la place de les empiler */
+#fond{position:fixed;right:max(12px,env(safe-area-inset-right,0px));bottom:calc(var(--barre,67px) + var(--volet,0px) + 68px);z-index:500;width:46px;height:46px;border-radius:50%;
   background:var(--creme);border:1px solid var(--trait);box-shadow:0 1px 5px rgba(42,35,32,.25);display:grid;place-items:center}
 #fond svg{width:22px;height:22px;stroke:var(--gris);fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+/* Panneau en grande hauteur : les boutons ronds tiennent la droite de la bande sous les filtres, le message temporaire se serre à gauche */
+.boutons-en-ligne #message{left:12px;transform:none;max-width:calc(100vw - 138px);text-align:left}
+.boutons-en-ligne #fond{right:calc(max(12px,env(safe-area-inset-right,0px)) + 56px);bottom:calc(var(--barre,67px) + var(--volet,0px) + 12px)}
 
 /* Repère du logement : une maison sombre, plus grosse que les pastilles */
 .logement{width:34px;height:34px;margin:5px;border-radius:10px;background:#2A2320;border:2px solid #fff;box-shadow:0 2px 7px rgba(42,35,32,.6);display:grid;place-items:center}
@@ -114,8 +119,17 @@ dd.manque{color:var(--gris);font-style:italic}
 .pastille.choisie{width:16px;height:16px;border-width:2px;transform:scale(1.375);
   box-shadow:0 0 0 3px var(--encre),0 2px 8px rgba(42,35,32,.6)}
 
+/* Nom du lieu sous sa pastille : en petit, liseré clair pour rester lisible sur le plan, deux lignes au plus. Caché
+   par défaut. Affiché à fort zoom (classe « noms » sur la carte), sauf pour les lieux trop serrés (classe « sans-nom »).
+   Il ne prend jamais le toucher : la zone tactile reste celle de la pastille. */
+.jeton{display:contents}
+.zone-pastille .nom{display:none;position:absolute;left:50%;top:calc(50% + 10px);transform:translateX(-50%);width:max-content;max-width:104px;padding:0 3px;
+  font-size:11.5px;font-weight:700;line-height:13px;color:var(--encre);text-align:center;overflow-wrap:anywhere;pointer-events:none;
+  text-shadow:0 0 2px #fff,0 0 2px #fff,1px 0 0 #fff,-1px 0 0 #fff,0 1px 0 #fff,0 -1px 0 #fff,1px 1px 0 #fff,-1px -1px 0 #fff}
+.zone-pastille:has(.choisie) .nom{top:calc(50% + 14px)}
+#map.noms .zone-pastille:not(.sans-nom) .nom{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+
 /* Barre des catégories : puces de 44 px de haut, noms longs coupés proprement, puce active bien marquée. */
-#filtres{padding:calc(8px + var(--haut)) 12px 8px}
 .puce{min-height:44px;max-width:64vw}
 .puce span{overflow:hidden;text-overflow:ellipsis}
 .puce[aria-pressed="true"]{box-shadow:0 0 0 2px var(--creme),0 1px 6px rgba(42,35,32,.45)}
@@ -127,7 +141,12 @@ dd.manque{color:var(--gris);font-style:italic}
 #panne-lieux b{display:block;font-family:var(--serif);font-size:19px;line-height:1.25}
 #panne-lieux p{margin:8px 0 14px;font-size:14.5px;line-height:1.45;color:var(--gris)}
 #panne-lieux button{display:block;width:100%;min-height:50px;border-radius:14px;background:var(--encre);color:var(--creme);font-weight:700;font-size:15.5px}
-#panne-lieux button[disabled]{background:#CFC6B8;color:#fff}
+#panne-lieux button[disabled]{background:#CFC6B8;color:var(--encre)}
+/* Une partie des lieux seulement ne s'est pas chargée : avis compact en haut, dans la zone d'avis, la carte reste visible */
+#panne-lieux.partielle{position:static;transform:none;width:100%;padding:10px 12px;border-radius:12px;text-align:left;
+  display:grid;grid-template-columns:1fr auto;column-gap:10px;align-items:center;box-shadow:0 2px 10px rgba(42,35,32,.25)}
+#panne-lieux.partielle b{font-family:var(--sans);font-size:14.5px}
+#panne-lieux.partielle button{width:auto;min-height:44px;padding:0 14px;font-size:14.5px}
 
 /* 20-position.css */
 /* Lot « carte et position ». */
@@ -146,13 +165,22 @@ html,body{touch-action:pan-x pan-y;overscroll-behavior:none;-webkit-text-size-ad
 #moi[data-etat="suivi"] svg{stroke:#fff}
 #moi[data-etat="suivi"] svg circle{fill:#fff}
 #moi:active{filter:brightness(.94)}
+/* Recherche de la position en cours : un anneau bleu tourne autour du bouton jusqu'à la réponse ou l'échec.
+   Sans animation (réglage du téléphone) : l'anneau reste, en pointillé, sans tourner. */
+#moi.cherche{border-color:var(--bleu)}
+#moi.cherche svg{stroke:var(--bleu)}
+#moi.cherche::before{content:"";position:absolute;inset:-5px;border-radius:50%;border:3px solid rgba(47,111,219,.22);border-top-color:var(--bleu);animation:moi-cherche .9s linear infinite}
+@keyframes moi-cherche{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){
+  #moi.cherche::before{animation:none;border:3px dashed var(--bleu)}
+}
 /* Localisation refusée : petite marque sur le bouton, l'explication s'ouvre à l'appui */
 #moi.refus::after{content:"!";position:absolute;top:-3px;right:-3px;box-sizing:border-box;width:20px;height:20px;border-radius:50%;
   background:var(--terre);color:#fff;border:2px solid var(--creme);font-size:12px;font-weight:700;line-height:16px;text-align:center}
 
-/* Zone d'avis : sous le bandeau « lieux d'essai » et le bouton (hauteur calculée en JavaScript), sous le panneau en profondeur */
+/* Zone d'avis : sous les filtres et le bandeau « lieux d'essai » (hauteur calculée en JavaScript), sous le panneau en profondeur */
 #avis{position:fixed;left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));
-  top:calc(116px + var(--haut));z-index:500;display:flex;flex-direction:column;align-items:flex-start;gap:8px;pointer-events:none}
+  top:calc(64px + var(--haut));z-index:500;display:flex;flex-direction:column;align-items:flex-start;gap:8px;pointer-events:none}
 #avis>*{pointer-events:auto}
 #avis>[hidden]{display:none}
 
@@ -165,16 +193,22 @@ html,body{touch-action:pan-x pan-y;overscroll-behavior:none;-webkit-text-size-ad
   background:var(--encre);color:var(--creme);font-weight:700;font-size:14.5px}
 #avis-position .clore{flex:none;width:44px;height:44px;font-size:22px;line-height:1;color:var(--gris)}
 
-/* Avis du fond de carte : discret, on ne peut pas le toucher */
-#avis>#avis-fond{pointer-events:none;max-width:100%;padding:6px 11px;border-radius:10px;
-  background:rgba(42,35,32,.84);color:var(--creme);font-size:12.5px;line-height:1.3}
+/* Avis du fond de carte et signe de chargement des lieux : discrets, on ne peut pas les toucher */
+#avis>#avis-fond,#avis>#avis-lieux{pointer-events:none;max-width:100%;padding:6px 11px;border-radius:10px;
+  background:rgba(42,35,32,.84);color:var(--creme);font-size:13px;line-height:1.3}
 
 /* 30-panneau-fiche.css */
-/* Panneau du bas : hauteur moyenne (au plus la moitié de l'écran, moins si le contenu est court) et grande hauteur (jusque sous les filtres). */
-#panneau{max-height:50vh;max-height:50dvh;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+/* Panneau du bas : hauteur moyenne (au plus la moitié de l'écran, moins si le contenu est court) et grande hauteur
+   (jusque sous les filtres, moins une bande de 58 px où se tiennent les boutons ronds).
+   Une fiche peut demander un peu plus que la moitié de l'écran (--infos, posée par 40-fiche.js), pour que l'adresse,
+   les horaires et le prix se lisent sans faire défiler : au plus les deux tiers de l'écran. */
+#panneau{max-height:50vh;max-height:max(50dvh,min(var(--infos,0px),66dvh));padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
 #panneau.ouvert{animation:volet-monte .18s ease-out}
-#panneau.grand{max-height:none;height:calc(100vh - var(--barre,71px) - var(--haut) - 64px);height:calc(100dvh - var(--barre,71px) - var(--haut) - 64px)}
+#panneau.grand{max-height:none;height:calc(100vh - var(--barre,67px) - var(--haut) - 122px);height:calc(100dvh - var(--barre,67px) - var(--haut) - 122px)}
 #panneau.libre{max-height:none}
+/* Hauteur réduite, pendant un itinéraire : l'en-tête seul. Rien n'est effacé, un appui sur l'en-tête rouvre le panneau. */
+#panneau.reduit #corps{display:none}
+#panneau.reduit #entete{border-bottom:0}
 #panneau.anime{transition:height .2s cubic-bezier(.2,.8,.2,1)}
 #panneau.sortie{display:flex;pointer-events:none;transform:translateY(calc(100% + 24px));transition:transform .2s ease-in}
 @keyframes volet-monte{from{transform:translateY(28px);opacity:0}}
@@ -198,20 +232,18 @@ html,body{touch-action:pan-x pan-y;overscroll-behavior:none;-webkit-text-size-ad
 .ligne div{flex:1;min-width:0;overflow-wrap:anywhere}
 .ligne em{white-space:nowrap}
 
-/* Fiche */
-.cat{margin:10px 0 0}
+/* Fiche. D'abord les informations pratiques (adresse, horaires, prix), en deux colonnes serrées pour se lire sans
+   faire défiler, puis la description. Les rubriques ne sont dans la page que si elles sont remplies. */
+.cat{margin:8px 0 0}
+dl.infos{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin:8px 0 0;font-size:15px;line-height:1.38}
+.infos .champ{display:contents}
+.infos dt{padding-top:2px;font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--gris)}
+.infos dd{margin:0;white-space:normal;overflow-wrap:anywhere}
+.infos dd div+div{margin-top:1px}
 .desc{margin:10px 0 0;font-size:16px;line-height:1.55;white-space:normal;overflow-wrap:anywhere}
+.infos+.desc{margin-top:12px;padding-top:10px;border-top:1px solid var(--trait)}
 .desc p{margin:0 0 .7em}
 .desc p:last-child{margin-bottom:0}
-dl.infos{display:block;margin:12px 0 0;padding-top:2px;border-top:1px solid var(--trait);font-size:15.5px;line-height:1.45}
-.infos .champ{margin-top:10px}
-.infos .champ.court{display:flex;align-items:baseline;gap:12px}
-.infos dt{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--gris)}
-.infos .court dt{flex:none;min-width:96px}
-.infos dd{margin:3px 0 0;white-space:normal;overflow-wrap:anywhere}
-.infos .court dd{margin:0}
-.infos dd div{padding-left:.9em;text-indent:-.9em}
-.infos dd div+div{margin-top:3px}
 .source{display:inline-flex;align-items:center;min-height:44px;margin-top:6px;padding-right:14px;font-size:13px;color:var(--gris);text-decoration:underline;text-underline-offset:3px}
 .actions{position:sticky;bottom:0;display:flex;gap:8px;margin:12px -18px 0;padding:8px 18px 12px;background:var(--creme);border-top:1px solid var(--trait)}
 .actions .action{flex:1 1 0;width:auto;min-width:0;margin:0;padding:6px 10px;font-size:15px;line-height:1.2}
@@ -273,11 +305,7 @@ dl.infos{display:block;margin:12px 0 0;padding-top:2px;border-top:1px solid var(
 <div id="message" role="status"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<!-- Fond de carte vectoriel : MapLibre GL 5 (dernière version à fournir un script classique, la 6 n'a que des modules)
-     et son greffon Leaflet. En différé : l'appli démarre sans les attendre et s'en passe s'ils manquent (05-carte.js). -->
-<script defer src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
-<script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
-<script src="app-1.js?v=12281321"></script>
-<script src="app-2.js?v=12281321"></script>
+<script src="app-1.js?v=12281413"></script>
+<script src="app-2.js?v=12281413"></script>
 </body>
 </html>
