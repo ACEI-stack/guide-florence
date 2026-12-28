@@ -1,0 +1,65 @@
+{
+  "essai": true,
+  "lieux": [
+    {
+      "id": "duomo",
+      "nom": "Cathédrale Santa Maria del Fiore",
+      "categorie": "Église",
+      "lat": 43.7731,
+      "lon": 11.2560,
+      "description": "Lieu d'essai. La description viendra avec la data.",
+      "horaires": "",
+      "prix": ""
+    },
+    {
+      "id": "santa-croce",
+      "nom": "Basilique Santa Croce",
+      "categorie": "Église",
+      "lat": 43.7686,
+      "lon": 11.2623,
+      "description": "Lieu d'essai. La description viendra avec la data.",
+      "horaires": "",
+      "prix": ""
+    },
+    {
+      "id": "offices",
+      "nom": "Galerie des Offices",
+      "categorie": "Musée",
+      "lat": 43.7678,
+      "lon": 11.2553,
+      "description": "Lieu d'essai. La description viendra avec la data.",
+      "horaires": "",
+      "prix": ""
+    },
+    {
+      "id": "palazzo-vecchio",
+      "nom": "Palazzo Vecchio",
+      "categorie": "Musée",
+      "lat": 43.7693,
+      "lon": 11.2563,
+      "description": "Lieu d'essai. La description viendra avec la data.",
+      "horaires": "",
+      "prix": ""
+    },
+    {
+      "id": "ponte-vecchio",
+      "nom": "Ponte Vecchio",
+      "categorie": "Promenade",
+      "lat": 43.7680,
+      "lon": 11.2531,
+      "description": "Lieu d'essai. La description viendra avec la data.",
+      "horaires": "",
+      "prix": ""
+    },
+    {
+      "id": "piazzale-michelangelo",
+      "nom": "Piazzale Michelangelo",
+      "categorie": "Promenade",
+      "lat": 43.7629,
+      "lon": 11.2650,
+      "description": "Lieu d'essai. La description viendra avec la data.",
+      "horaires": "",
+      "prix": ""
+    }
+  ]
+}
