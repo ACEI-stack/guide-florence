@@ -98,6 +98,7 @@ async function chargerLieux() {
   if (etat.filtre && !(etat.filtre in etat.couleur)) etat.filtre = null;
   $('essai').style.display = data.essai === true ? 'block' : 'none';
   dessinerFiltres(); dessinerPastilles();
+  poserLogement(data.logement);
   if (ignores) message(ignores > 1 ? ignores + ' lieux mal formés ont été ignorés.' : '1 lieu mal formé a été ignoré.');
 }
 chargerLieux();
@@ -105,4 +106,21 @@ chargerLieux();
 const caler = () => document.documentElement.style.setProperty('--barre', $('barre').offsetHeight + 'px');
 caler(); addEventListener('resize', caler);
 suivrePosition();
+
+
+/* Le logement du voyage : un repère à part (une maison), toujours visible, hors des catégories et des filtres.
+   Il vient du champ « logement » de lieux.json : { nom, adresse, lat, lon }. */
+let marqueurLogement = null;
+function poserLogement(l) {
+  if (marqueurLogement) { marqueurLogement.remove(); marqueurLogement = null; }
+  const lat = l && Number(l.lat), lon = l && Number(l.lon);
+  if (!l || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+  const lieu = { id: 'logement', nom: String(l.nom || 'Notre logement'), categorie: 'Logement', lat, lon,
+    adresse: String(l.adresse || ''), description: '', horaires: '', prix: '', source: '' };
+  marqueurLogement = L.marker([lat, lon], {
+    zIndexOffset: 900, title: lieu.nom, keyboard: false,
+    icon: L.divIcon({ className: '', iconSize: [44, 44], iconAnchor: [22, 22],
+      html: '<div class="logement"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 10v9.5h13V10"/><path d="M10 19.5v-5h4v5"/></svg></div>' }),
+  }).addTo(carte).on('click', () => ouvrirFiche(lieu));
+}
 
