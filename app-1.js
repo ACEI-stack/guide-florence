@@ -122,7 +122,14 @@ function webglDisponible() {
    nom des couches du style. Lève une erreur si ce qu'on a reçu n'est pas un style. */
 function styleSansLieux(style) {
   if (!style || typeof style !== 'object' || style.version !== 8 || !Array.isArray(style.layers) || !style.sources || typeof style.sources !== 'object') throw new Error('style illisible');
-  const couches = style.layers.filter(c => c && typeof c === 'object' && c['source-layer'] !== 'poi');
+  const couches = style.layers.filter(c => c && typeof c === 'object' && c['source-layer'] !== 'poi').map(c => {
+    // Noms de rues : plus gros, plus tôt, plus souvent répétés. La carte se lit en marchant.
+    // Le zoom de MapLibre vaut celui de Leaflet moins un : sans cela les petites rues n'ont leur nom qu'au zoom 16 de l'appli.
+    if (c['source-layer'] !== 'transportation_name' || c.type !== 'symbol' || !/name/.test(String(c.id))) return c;
+    return { ...c, minzoom: Math.max(13, (Number(c.minzoom) || 0) - 1.5),
+      layout: { ...c.layout, 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 11, 15, 14, 18, 18], 'symbol-spacing': 200 },
+      paint: { ...c.paint, 'text-color': '#2A2320', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } };
+  });
   if (!couches.length) throw new Error('style sans couche');
   return { ...style, layers: couches };
 }
@@ -160,9 +167,29 @@ function fondVectoriel(style, accepte, refuse) {
   return couche;
 }
 
+/* Deux fonds au choix : « osm », le plan OpenStreetMap complet (noms de rues, numéros, mais aussi les icônes des commerces),
+   et « net », le fond épuré sans icônes. Le choix vient de l'adresse (?fond=net ou ?fond=osm), sinon du dernier choix
+   fait avec le bouton, sinon c'est le plan complet. */
+const CLE_FOND = 'guide-florence-fond';
+function fondVoulu() {
+  const adresse = new URLSearchParams(location.search).get('fond');
+  if (adresse === 'net' || adresse === 'osm') return adresse;
+  try { const garde = localStorage.getItem(CLE_FOND); if (garde === 'net' || garde === 'osm') return garde; } catch (e) { /* stockage indisponible */ }
+  return 'osm';
+}
+const boutonFond = el('button'); boutonFond.id = 'fond';
+boutonFond.setAttribute('aria-label', fondVoulu() === 'net' ? 'Afficher le plan complet, avec les commerces' : 'Afficher le fond épuré, sans icônes');
+boutonFond.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>';
+boutonFond.onclick = () => {
+  const suivant = fondVoulu() === 'net' ? 'osm' : 'net';
+  try { localStorage.setItem(CLE_FOND, suivant); } catch (e) { /* le choix passera par l'adresse seule */ }
+  location.assign(location.pathname + '?fond=' + suivant);
+};
+document.body.append(boutonFond);
+
 function choisirFond() {
   // Fond par défaut : le plan OpenStreetMap, où tous les noms de rues sont lisibles. Le fond vectoriel épuré reste accessible par ?fond=net.
-  if (new URLSearchParams(location.search).get('fond') !== 'net' || !webglDisponible()) { fondOsm(); return; }
+  if (fondVoulu() !== 'net' || !webglDisponible()) { fondOsm(); return; }
   const arret = new AbortController();
   let tranche = false, enCours = null;
   const repli = () => {
@@ -979,112 +1006,4 @@ async function itineraire(lieu, bouton) {
   itiSuivre();
   cadrer(etat.trace.getBounds(), 44); // 44 px de plus en haut : le marqueur d'arrivée se dessine au-dessus du lieu
 }
-
-/* ===== 90-demarrage.js ===== */
-/* Démarrage : chargement des lieux. Le format de lieux.json est décrit dans FORMAT-LIEUX.md. */
-
-function nombreLieu(v) { // accepte 43.77, "43.77" et "43,77"
-  if (typeof v === 'number') return v;
-  return typeof v === 'string' && v.trim() ? Number(v.trim().replace(',', '.')) : NaN;
-}
-function texteLieu(v) {
-  return typeof v === 'string' ? v.trim() : typeof v === 'number' && Number.isFinite(v) ? String(v) : '';
-}
-
-/* Rend { lieux, ignores } : les lieux remis au propre, et le nombre de lieux mal formés écartés
-   (pas de nom, ou coordonnées absentes, non numériques ou impossibles). */
-function preparerLieux(liste) {
-  const lieux = [], ids = new Set(); let ignores = 0;
-  liste.forEach((l, n) => {
-    const brut = l && typeof l === 'object' && !Array.isArray(l) ? l : {};
-    const nom = texteLieu(brut.nom), lat = nombreLieu(brut.lat), lon = nombreLieu(brut.lon);
-    if (!nom || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) { ignores++; return; }
-    let id = texteLieu(brut.id) || 'lieu-' + (n + 1);
-    while (ids.has(id)) id += '-bis'; // un id absent ou en double ne doit pas faire perdre un lieu
-    ids.add(id);
-    const source = texteLieu(brut.source);
-    lieux.push({
-      ...brut, id, nom, lat, lon, categorie: texteLieu(brut.categorie) || 'Autre',
-      description: texteLieu(brut.description), horaires: texteLieu(brut.horaires), prix: texteLieu(brut.prix), adresse: texteLieu(brut.adresse),
-      source: source.startsWith('https://') ? source : '',
-    });
-  });
-  return { lieux, ignores };
-}
-
-/* Couleur de la catégorie numéro n : les 8 teintes pleines, puis les mêmes avec un cœur blanc, puis avec un cœur sombre.
-   Au-delà de 8, la valeur est un dégradé : elle ne vaut que pour la propriété CSS background. */
-function couleurCategorie(n) {
-  const teinte = COULEURS[n % COULEURS.length], tour = Math.floor(n / COULEURS.length) % 3;
-  return tour === 0 ? teinte : `radial-gradient(circle, ${tour === 1 ? '#fff' : '#2A2320'} 0 30%, ${teinte} 36%)`;
-}
-/* Les catégories sont triées par ordre alphabétique (sans tenir compte de la casse ni des accents) :
-   la couleur d'une catégorie ne dépend pas de l'ordre des lieux dans le fichier. */
-function colorerCategories() {
-  const cle = c => c.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const categories = [...new Set(etat.lieux.map(l => l.categorie))].sort((a, b) => {
-    const x = cle(a), y = cle(b);
-    return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0;
-  });
-  Object.keys(etat.couleur).forEach(c => delete etat.couleur[c]);
-  categories.forEach((c, n) => (etat.couleur[c] = couleurCategorie(n)));
-}
-
-function panneLieux(titre, conseil) {
-  let p = $('panne-lieux');
-  if (!p) { p = el('div'); p.id = 'panne-lieux'; p.setAttribute('role', 'alert'); document.body.append(p); }
-  p.textContent = '';
-  const b = el('button', '', 'Réessayer');
-  b.onclick = () => { b.disabled = true; b.textContent = 'Chargement…'; chargerLieux(); };
-  p.append(el('b', '', titre), el('p', '', conseil), b);
-}
-
-async function chargerLieux() {
-  let texte;
-  const arret = new AbortController(), delai = setTimeout(() => arret.abort(), 12000);
-  try {
-    const rep = await fetch('lieux.json', { cache: 'no-cache', signal: arret.signal });
-    if (!rep.ok) throw new Error('réponse ' + rep.status);
-    texte = await rep.text();
-  } catch (e) {
-    panneLieux('Les lieux ne se sont pas chargés.', 'Vérifie ta connexion, puis réessaie.'); return;
-  } finally { clearTimeout(delai); }
-
-  let data = null;
-  try { data = JSON.parse(texte); } catch (e) { /* traité juste dessous */ }
-  if (!data || !Array.isArray(data.lieux)) {
-    panneLieux('Le fichier des lieux est illisible.', 'Il faut corriger lieux.json, puis réessayer.'); return;
-  }
-  // Fichier de lieux en plusieurs morceaux : lieux.json peut lister d'autres fichiers dans « suite ».
-  if (Array.isArray(data.suite) && data.suite.length) {
-    try {
-      const morceaux = await Promise.all(data.suite.map(async f => {
-        const r = await fetch(String(f), { cache: 'no-cache' });
-        if (!r.ok) throw new Error(String(f));
-        const d = await r.json();
-        if (!d || !Array.isArray(d.lieux)) throw new Error(String(f));
-        return d.lieux;
-      }));
-      data.lieux = data.lieux.concat(...morceaux);
-    } catch (e) {
-      panneLieux('Une partie des lieux ne s\'est pas chargée.', 'Vérifie ta connexion, puis réessaie.'); return;
-    }
-  }
-  const { lieux, ignores } = preparerLieux(data.lieux);
-  if (!lieux.length) {
-    panneLieux('Le fichier des lieux ne contient aucun lieu utilisable.', 'Il faut corriger lieux.json, puis réessayer.'); return;
-  }
-
-  const panne = $('panne-lieux'); if (panne) panne.remove();
-  etat.lieux = lieux; colorerCategories();
-  if (etat.filtre && !(etat.filtre in etat.couleur)) etat.filtre = null;
-  $('essai').style.display = data.essai === true ? 'block' : 'none';
-  dessinerFiltres(); dessinerPastilles();
-  if (ignores) message(ignores > 1 ? ignores + ' lieux mal formés ont été ignorés.' : '1 lieu mal formé a été ignoré.');
-}
-chargerLieux();
-
-const caler = () => document.documentElement.style.setProperty('--barre', $('barre').offsetHeight + 'px');
-caler(); addEventListener('resize', caler);
-suivrePosition();
 
