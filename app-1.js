@@ -161,7 +161,8 @@ function fondVectoriel(style, accepte, refuse) {
 }
 
 function choisirFond() {
-  if (new URLSearchParams(location.search).get('fond') === 'osm' || !webglDisponible()) { fondOsm(); return; }
+  // Fond par défaut : le plan OpenStreetMap, où tous les noms de rues sont lisibles. Le fond vectoriel épuré reste accessible par ?fond=net.
+  if (new URLSearchParams(location.search).get('fond') !== 'net' || !webglDisponible()) { fondOsm(); return; }
   const arret = new AbortController();
   let tranche = false, enCours = null;
   const repli = () => {
