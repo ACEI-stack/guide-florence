@@ -2,13 +2,23 @@
 /* Guide de Florence. Les lieux sont dans lieux.json, rien d'autre à modifier pour mettre la data à jour. */
 
 const CENTRE = [43.7696, 11.2558];
-const COULEURS = ['#B4472E', '#2E5A88', '#5F6F3A', '#C8902B', '#7A3E65', '#2D7F7A', '#8A5A3C', '#555B66'];
+/* Couleurs des pastilles : bordeaux, prune, orange brûlé, encre, sarcelle, vert, magenta, olive.
+   Réglées par le calcul (écart CIEDE2000) : au moins 24 entre deux d'entre elles, et entre chacune et les deux bleus
+   de l'appli (point de position #2F6FDB, tracé de l'itinéraire #1D4FBF) ; contraste d'au moins 4,5 avec le liseré
+   blanc. tests/lot-recette.js refait ce calcul : il échoue si une retouche rapproche deux couleurs.
+   Les catégories du guide ont leur couleur par leur nom (écrit sans accent ni majuscule) : une couleur fixe, quelles
+   que soient les catégories présentes. Aujourd'hui : Églises bordeaux, Musées prune, Plein air vert, Restaurants
+   orange brûlé, Bars sarcelle. Les noms des catégories d'avant (Palais, Monuments, Tours et ponts, Environs) gardent
+   leur teinte, pour le jour où elles reviendraient. Deux noms présents ensemble pour une même teinte : le premier
+   dans l'ordre alphabétique la garde. Une catégorie d'un autre nom, ou la seconde, prend une teinte restée libre. */
+const COULEURS = ['#951B2F', '#55005C', '#C84E00', '#2A2320', '#118283', '#18531E', '#DA0CA7', '#8A741F'];
+const COULEUR_DE = { eglises: 0, musees: 1, restaurants: 2, palais: 2, monuments: 3, bars: 4, 'tours et ponts': 4, 'plein air': 5, environs: 6 };
 const SERVICE_ITINERAIRE = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
 const METRES_PAR_MINUTE = 75; // marche, pour l'estimation en ligne droite
 
 const $ = id => document.getElementById(id);
 const etat = {
-  lieux: [], couleur: {}, filtre: null, rayon: 200,
+  lieux: [], lieuxPrets: false, couleur: {}, filtre: null, rayon: 200, // lieuxPrets : tous les fichiers de lieux ont répondu
   moi: null, precision: null, geoRefusee: false,
   choisi: null, zone: null, trace: null, autourActif: false,
 };
@@ -38,11 +48,11 @@ function el(balise, classe, texte) {
 }
 let minuterie;
 function message(texte) {
-  const m = $('message'), mention = document.querySelector('.leaflet-control-attribution');
+  const m = $('message');
   m.textContent = texte; m.style.display = 'block';
-  /* Juste au-dessus de la mention du fond de carte, qu'elle tienne sur une ligne ou sur deux. */
-  const haut = mention ? mention.getBoundingClientRect() : null;
-  m.style.bottom = haut && haut.height ? Math.round(document.documentElement.clientHeight - haut.top + 6) + 'px' : '';
+  /* En haut, sous la barre des filtres, le bandeau et les avis : jamais sur les boutons d'une fiche ni sur la barre du bas. */
+  const bas = id => { const r = $(id) ? $(id).getBoundingClientRect() : null; return r && r.height ? r.bottom : 0; };
+  m.style.top = Math.round(Math.max(bas('filtres'), bas('essai'), bas('avis')) + 8) + 'px';
   clearTimeout(minuterie); minuterie = setTimeout(() => (m.style.display = 'none'), 4200);
 }
 const visibles = () => etat.lieux.filter(l => !etat.filtre || l.categorie === etat.filtre);
@@ -62,30 +72,35 @@ const carte = L.map('map', {
 /* Safari sur iPhone : empêche le zoom de la page entière au pincement (le reste est réglé en CSS). */
 document.addEventListener('gesturestart', e => e.preventDefault());
 
-/* Zone d'avis, placée sous le bandeau « lieux d'essai » et le bouton de position.
-   Elle reçoit l'avis du fond de carte (ci-dessous) et les avis de position (20-position.js). */
+/* Zone d'avis, placée sous la barre des filtres et le bandeau « lieux d'essai ».
+   Elle reçoit l'avis du fond de carte (ci-dessous), les avis de position (20-position.js) et l'avis de lieux manquants. */
 const zoneAvis = el('div'); zoneAvis.id = 'avis'; document.body.append(zoneAvis);
 function placerAvis() {
-  const bas = Math.max($('essai').getBoundingClientRect().bottom, $('moi').getBoundingClientRect().bottom);
+  const bas = Math.max($('filtres').getBoundingClientRect().bottom, $('essai').getBoundingClientRect().bottom);
   zoneAvis.style.top = Math.round(bas + 8) + 'px';
 }
 placerAvis(); addEventListener('resize', placerAvis);
 if (window.ResizeObserver) new ResizeObserver(placerAvis).observe($('essai')); // le bandeau apparaît après le chargement des lieux
 
 /* Fond de carte.
-   Fond voulu : les tuiles vectorielles OpenFreeMap (style « liberty »), dessinées par MapLibre GL dans la carte Leaflet,
-   sans les icônes de lieux du style, qui brouillaient les pastilles. Noms de rues et de quartiers, eau, parcs et
-   bâtiments restent.
-   Repli silencieux sur les images OpenStreetMap : si l'adresse de la page contient ?fond=osm, si WebGL n'est pas
-   disponible, si MapLibre n'est pas chargé, ou si le style n'est pas téléchargé et accepté 6 secondes après le démarrage.
-   Les deux scripts de MapLibre sont chargés en différé (defer, voir index.html) : l'appli démarre sans les attendre. */
+   Deux fonds au choix (bouton #fond, plus bas) : « osm », le plan OpenStreetMap complet en images, où tous les noms de
+   rues sont écrits, et « net », le fond épuré : les tuiles vectorielles OpenFreeMap (style « liberty »), dessinées par
+   MapLibre GL dans la carte Leaflet, sans les icônes de lieux du style et avec des noms de rues grossis.
+   Le fond normal est le plan complet : l'appli sert de carte, dans la rue. MapLibre n'est téléchargé que pour le fond épuré.
+   Avec le fond épuré, repli silencieux sur le plan OpenStreetMap si WebGL n'est pas disponible, si MapLibre ne se
+   charge pas, ou si le style n'est pas téléchargé et accepté 6 secondes après le démarrage. */
+const FOND_BIBLIOTHEQUES = { // versions fixées ici : MapLibre GL 5 est la dernière à fournir un script classique
+  css: 'https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css',
+  scripts: ['https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js', 'https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js'],
+};
 const FOND_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const FOND_MENTION = '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '
   + '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">© OpenMapTiles</a> '
   + 'Données <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a>';
+const FOND_GROS = 1.4;        // noms de places et de quartiers du fond épuré : taille multipliée, pour les lire en marchant
 const FOND_OSM = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const FOND_DELAI = 6000;      // ms laissées au fond vectoriel pour être en place
-let fondDeCarte = null;       // la couche en place : L.tileLayer (images) ou L.maplibreGL (vectoriel). null tant que rien n'est décidé
+let fondDeCarte = null;       // la couche en place : L.tileLayer (images) ou L.maplibreGL (épuré). null tant que rien n'est décidé
 let fondStyle = null;         // le style donné à MapLibre, gardé pour tout redemander au retour du réseau
 
 /* Fond de carte qui ne charge pas : un seul avis discret, retiré dès que le fond revient. Même règle pour les deux fonds :
@@ -103,9 +118,19 @@ addEventListener('online', () => { // réseau revenu : on recharge le fond
   else fondDeCarte.redraw();
 });
 
-/* Fond de repli : les images OpenStreetMap (le fond d'origine de l'appli). */
+/* Mention du fond de carte : aucun de ses liens ne doit remplacer l'appli. Ils s'ouvrent tous dans un nouvel onglet,
+   y compris ceux qu'une bibliothèque ajouterait d'elle-même (réglé au moment de l'appui). */
+const LIEN_DEHORS = ' target="_blank" rel="noopener"';
+carte.attributionControl.setPosition('bottomleft'); // en bas à gauche : le coin droit est aux boutons ronds (position, fond)
+carte.attributionControl.setPrefix('<a href="https://leafletjs.com"' + LIEN_DEHORS + '>Leaflet</a>');
+carte.attributionControl.getContainer().addEventListener('click', e => {
+  const lien = e.target.closest && e.target.closest('a');
+  if (lien) { lien.target = '_blank'; lien.rel = 'noopener'; }
+}, true);
+
+/* Fond normal : le plan OpenStreetMap en images. */
 function fondOsm() {
-  fondDeCarte = L.tileLayer(FOND_OSM, { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+  fondDeCarte = L.tileLayer(FOND_OSM, { maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright"' + LIEN_DEHORS + '>OpenStreetMap</a>' });
   fondDeCarte.on('loading', nouvellesTuiles).on('tileerror', () => tuileRatee()).on('tileload', tuileRecue).addTo(carte);
 }
 
@@ -118,14 +143,37 @@ function webglDisponible() {
   } catch (e) { return false; }
 }
 
-/* Le style sans ses couches de lieux (points d'intérêt). On se fie à la couche de données « poi » des tuiles, pas au
-   nom des couches du style. Lève une erreur si ce qu'on a reçu n'est pas un style. */
+/* Taille de texte d'un style, multipliée par FOND_GROS. La taille peut être un nombre, une fonction à paliers
+   ({ stops }) ou une expression. Une expression selon le zoom (interpolate, step) doit rester en tête : on grossit
+   ses valeurs de sortie. Une forme qu'on ne sait pas grossir sans risque est rendue telle quelle. */
+function grossirTexte(v) {
+  if (v == null) return +(16 * FOND_GROS).toFixed(2); // taille par défaut de MapLibre : 16
+  if (typeof v === 'number') return +(v * FOND_GROS).toFixed(2);
+  if (Array.isArray(v)) {
+    const premiere = v[0] === 'step' ? 2 : /^interpolate/.test(v[0]) ? 4 : 0;
+    if (premiere) return v.map((x, i) => (i >= premiere && (i - premiere) % 2 === 0 ? grossirTexte(x) : x));
+    return JSON.stringify(v).includes('"zoom"') ? v : ['*', FOND_GROS, v];
+  }
+  if (typeof v === 'object' && Array.isArray(v.stops)) {
+    return { ...v, stops: v.stops.map(palier => (Array.isArray(palier) && typeof palier[1] === 'number' ? [palier[0], grossirTexte(palier[1])] : palier)) };
+  }
+  return v;
+}
+/* Le style prêt à dessiner : sans ses couches de lieux (points d'intérêt), qui brouillaient les pastilles, et avec des
+   noms plus lisibles. On se fie aux couches de données des tuiles (« poi », « transportation_name », « place »), pas
+   aux seuls noms des couches du style. Lève une erreur si ce qu'on a reçu n'est pas un style. */
 function styleSansLieux(style) {
   if (!style || typeof style !== 'object' || style.version !== 8 || !Array.isArray(style.layers) || !style.sources || typeof style.sources !== 'object') throw new Error('style illisible');
   const couches = style.layers.filter(c => c && typeof c === 'object' && c['source-layer'] !== 'poi').map(c => {
+    if (c.type !== 'symbol') return c;
+    if (c['source-layer'] === 'place') { // noms de places et de quartiers : taille multipliée, affichés un cran de zoom plus tôt
+      const grossie = { ...c, layout: { ...c.layout, 'text-size': grossirTexte(c.layout && c.layout['text-size']) } };
+      if (typeof c.minzoom === 'number') grossie.minzoom = Math.max(0, c.minzoom - 1);
+      return grossie;
+    }
     // Noms de rues : plus gros, plus tôt, plus souvent répétés. La carte se lit en marchant.
     // Le zoom de MapLibre vaut celui de Leaflet moins un : sans cela les petites rues n'ont leur nom qu'au zoom 16 de l'appli.
-    if (c['source-layer'] !== 'transportation_name' || c.type !== 'symbol' || !/name/.test(String(c.id))) return c;
+    if (c['source-layer'] !== 'transportation_name' || !/name/.test(String(c.id))) return c;
     return { ...c, minzoom: Math.max(13, (Number(c.minzoom) || 0) - 1.5),
       layout: { ...c.layout, 'text-size': ['interpolate', ['linear'], ['zoom'], 13, 11, 15, 14, 18, 18], 'symbol-spacing': 200 },
       paint: { ...c.paint, 'text-color': '#2A2320', 'text-halo-color': '#ffffff', 'text-halo-width': 1.6 } };
@@ -167,6 +215,16 @@ function fondVectoriel(style, accepte, refuse) {
   return couche;
 }
 
+/* Télécharge MapLibre et son greffon Leaflet, l'un après l'autre (le greffon a besoin de MapLibre). */
+function chargerBibliothequesFond() {
+  const feuille = document.createElement('link'); feuille.rel = 'stylesheet'; feuille.href = FOND_BIBLIOTHEQUES.css; document.head.append(feuille);
+  return FOND_BIBLIOTHEQUES.scripts.reduce((avant, adresse) => avant.then(() => new Promise((suite, echec) => {
+    const s = document.createElement('script'); s.src = adresse;
+    s.onload = suite; s.onerror = () => echec(new Error('script injoignable'));
+    document.head.append(s);
+  })), Promise.resolve());
+}
+
 /* Deux fonds au choix : « osm », le plan OpenStreetMap complet (noms de rues, numéros, mais aussi les icônes des commerces),
    et « net », le fond épuré sans icônes. Le choix vient de l'adresse (?fond=net ou ?fond=osm), sinon du dernier choix
    fait avec le bouton, sinon c'est le plan complet. */
@@ -202,11 +260,7 @@ function choisirFond() {
   const style = fetch(FOND_STYLE, { signal: arret.signal })
     .then(rep => { if (!rep.ok) throw new Error('réponse ' + rep.status); return rep.text(); })
     .then(texte => styleSansLieux(JSON.parse(texte)));
-  /* Les scripts chargés en différé ont fini (chargés ou en échec) quand la page est entièrement lue. */
-  const scripts = new Promise(suite => {
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', suite, { once: true }); else suite();
-  });
-  Promise.all([style, scripts]).then(([sansLieux]) => {
+  Promise.all([style, chargerBibliothequesFond()]).then(([sansLieux]) => {
     if (tranche) return;
     if (!window.maplibregl || !maplibregl.Map || !L.maplibreGL) throw new Error('MapLibre absent');
     enCours = fondVectoriel(sansLieux, couche => {
@@ -220,11 +274,15 @@ choisirFond();
 
 /* ===== 10-pastilles.js ===== */
 /* Pastilles et filtres de catégories.
-   Choix pour 50 à 150 lieux : pas de regroupement. Chaque lieu garde sa pastille de couleur, plus petite quand on
-   dézoome (une variable CSS changée en fin de zoom, aucun marqueur reconstruit), et le toucher est résolu par la
-   distance au doigt : un seul lieu sous le doigt ouvre sa fiche, plusieurs font zoomer sur eux. On ne peut donc pas
-   ouvrir la mauvaise fiche dans une grappe, et choisir() continue de faire setIcon(icone()) sur chaque marqueur. */
+   Pas de regroupement : chaque lieu garde sa pastille de couleur, plus petite quand on dézoome (une variable CSS changée
+   en fin de zoom, aucun marqueur reconstruit), et le toucher est résolu par la distance au doigt. Un seul lieu sous le
+   doigt : sa fiche s'ouvre. Plusieurs : un zoom s'il les sépare vraiment d'un seul geste, sinon une courte liste
+   « Plusieurs lieux ici ». On ne peut donc pas ouvrir la mauvaise fiche dans une grappe, et choisir() continue de
+   faire setIcon(icone()) sur chaque marqueur. */
 const ZONE_PASTILLE = 44; // côté de la zone tactile, en px. À zoom 19, deux lieux distants de 10 m sont à 46 px.
+const SEPARES = 32;       // px entre deux pastilles pour les toucher une par une sans hésiter (deux fois leur diamètre)
+const LISTE_COURTE = 8;   // au-delà, la liste « Plusieurs lieux ici » ne serait plus courte : on zoome
+const ZOOM_NOMS = 18;     // à partir de ce zoom, le nom de chaque lieu s'écrit sous sa pastille
 
 /* Diamètre du rond dessiné. Il reste petit (16 px au plus, 22 px pour la pastille choisie) pour ne pas écraser le fond
    de carte : c'est la zone tactile transparente autour, toujours de 44 px, qui rend la pastille facile à toucher. */
@@ -233,15 +291,43 @@ function calerPastilles() {
   const t = taillePastille(carte.getZoom()), s = carte.getContainer().style;
   s.setProperty('--pastille', t + 'px'); s.setProperty('--lisere', (t >= 14 ? 2 : 1) + 'px');
 }
-const etatPastilles = { debutZoom: 0, tour: null };
+const etatPastilles = { debutZoom: 0, sansNom: new Set() }; // sansNom : id des lieux trop serrés pour qu'on écrive leur nom
 carte.on('zoomstart', () => (etatPastilles.debutZoom = Date.now()));
-carte.on('zoomend', calerPastilles);
+carte.on('zoomend', () => { calerPastilles(); calerNoms(); });
 calerPastilles();
 
+/* Noms des lieux sur la carte, à fort zoom : en petit sous chaque pastille, avec un liseré clair. Le nom est dans
+   l'icône depuis le début, caché par le CSS : l'afficher revient à poser une classe sur la carte en fin de zoom.
+   Rien n'est calculé ni touché pendant qu'on déplace la carte.
+   Pas de nom quand les pastilles sont trop serrées pour que ce soit lisible : deux pastilles qui se touchent, un nom
+   qui passerait sur la pastille voisine ou sur un nom déjà écrit. Calculé une fois par zoom, sur des boîtes estimées
+   (largeur d'après le nombre de lettres, deux lignes au plus). */
+function calerNoms() {
+  const z = carte.getZoom(), montre = z >= ZOOM_NOMS;
+  carte.getContainer().classList.toggle('noms', montre);
+  if (!montre) return;
+  const lieux = visibles().map(l => {
+    const p = carte.project([l.lat, l.lon], z), large = Math.min(104, l.nom.length * 6.2 + 8), haut = l.nom.length * 6.2 + 8 > 104 ? 28 : 15;
+    return { l, x: p.x, y: p.y, nom: [p.x - large / 2, p.y + 9, p.x + large / 2, p.y + 9 + haut] };
+  });
+  const croise = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3], ecrits = [];
+  etatPastilles.sansNom.clear();
+  lieux.forEach(a => {
+    const serre = lieux.some(b => b !== a && (Math.hypot(a.x - b.x, a.y - b.y) < 18 || croise(a.nom, [b.x - 10, b.y - 10, b.x + 10, b.y + 10]))) || ecrits.some(n => croise(a.nom, n));
+    if (serre) etatPastilles.sansNom.add(a.l.id); else ecrits.push(a.nom);
+    const m = marqueurs.get(a.l.id); if (m && m._icon) m._icon.classList.toggle('sans-nom', serre);
+  });
+}
+
+/* L'icône d'un lieu : la pastille, et son nom (affiché seulement à fort zoom). Le nom vient des données : il est posé
+   en texte, jamais lu comme du HTML. */
 function icone(lieu, choisie) {
+  const jeton = el('div', 'jeton'), pastille = el('div', 'pastille' + (choisie ? ' choisie' : ''));
+  pastille.style.background = etat.couleur[lieu.categorie] || COULEURS[3];
+  jeton.append(pastille, el('span', 'nom', lieu.nom));
   return L.divIcon({
-    className: 'zone-pastille', iconSize: [ZONE_PASTILLE, ZONE_PASTILLE], iconAnchor: [ZONE_PASTILLE / 2, ZONE_PASTILLE / 2],
-    html: `<div class="pastille${choisie ? ' choisie' : ''}" style="background:${etat.couleur[lieu.categorie] || '#555B66'}"></div>`,
+    className: 'zone-pastille' + (etatPastilles.sansNom.has(lieu.id) ? ' sans-nom' : ''), iconSize: [ZONE_PASTILLE, ZONE_PASTILLE], iconAnchor: [ZONE_PASTILLE / 2, ZONE_PASTILLE / 2],
+    html: jeton,
   });
 }
 
@@ -255,64 +341,89 @@ function toucherPastille(e, lieu) {
     .filter(x => x.d <= ZONE_PASTILLE / 2).sort((a, b) => a.d - b.d);
   if (proches.length < 2) { ouvrirFiche(proches.length ? proches[0].lieu : lieu); return; }
 
-  const z = carte.getZoom(), zmax = carte.getMaxZoom();
-  if (z < zmax) { // plusieurs lieux sous le doigt : on zoome sur eux, au milieu de la partie visible de la carte
-    const zc = Math.min(zmax, z + 2), milieu = L.latLngBounds(proches.map(x => [x.lieu.lat, x.lieu.lon])).getCenter();
+  /* Plusieurs lieux sous le doigt. Un zoom de deux crans les sépare-t-il tous ? Alors on zoome sur eux, au milieu de
+     la partie visible de la carte : l'appui suivant tombera sur un seul lieu. Sinon (même point ou presque, ou zoom
+     déjà au maximum), on ne fait pas sauter la carte : une courte liste, où un appui ouvre la fiche. Seule exception,
+     une grappe trop nombreuse pour une liste courte : le zoom la dégrossit. */
+  const z = carte.getZoom(), zc = Math.min(carte.getMaxZoom(), z + 2);
+  const points = proches.map(x => carte.project([x.lieu.lat, x.lieu.lon], zc));
+  let ecart = Infinity;
+  points.forEach((a, i) => points.forEach((b, j) => { if (j > i) ecart = Math.min(ecart, a.distanceTo(b)); }));
+  if (zc > z && (ecart >= SEPARES || proches.length > LISTE_COURTE)) {
+    const milieu = L.latLngBounds(proches.map(x => [x.lieu.lat, x.lieu.lon])).getCenter();
     carte.setView(carte.unproject(carte.project(milieu, zc).add([0, (basOccupe() - 80) / 2]), zc), zc);
     return;
   }
-  // Zoom maximal : le plus proche du doigt. Un nouvel appui au même endroit passe au lieu suivant sous le doigt,
-  // pour atteindre aussi les lieux empilés ou cachés par leurs voisins.
-  const ici = carte.project(carte.containerPointToLatLng(doigt), z);
-  let t = etatPastilles.tour;
-  if (t && t.lieux[t.rang] === etat.choisi && t.ici.distanceTo(ici) <= 12) t.rang = (t.rang + 1) % t.lieux.length;
-  else t = etatPastilles.tour = { ici, rang: 0, lieux: proches.map(x => x.lieu) };
-  ouvrirFiche(t.lieux[t.rang]);
+  plusieursLieux(proches.map(x => x.lieu));
+}
+
+/* Liste « Plusieurs lieux ici » : les lieux qu'on ne peut pas départager au doigt, du plus proche du doigt au plus
+   loin, présentés comme la liste « Autour de moi ». Un appui ouvre la fiche, qui sait revenir à cette liste. */
+function plusieursLieux(lieux) {
+  itiLacher(); choisir(null);
+  if (etat.zone) { etat.zone.remove(); etat.zone = null; }
+  etat.autourActif = false; oublierListe();
+  const corps = ouvrirPanneau('Plusieurs lieux ici', lieux.length + ' lieux au même endroit. Touche un nom pour ouvrir sa fiche.');
+  corps.classList.add('plusieurs');
+  lieux.forEach(lieu => {
+    const ligne = ligneLieu(lieu, () => ouvrirFiche(lieu, () => plusieursLieux(lieux)));
+    if (etat.moi) ligne.lastChild.textContent = texteDistance(distance(etat.moi, [lieu.lat, lieu.lon]));
+    corps.append(ligne);
+  });
+  const z = carte.getZoom(), milieu = L.latLngBounds(lieux.map(l => [l.lat, l.lon])).getCenter();
+  carte.panTo(carte.unproject(carte.project(milieu, z).add([0, basCarte() / 2 - 30]), z));
 }
 
 function dessinerPastilles() {
-  marqueurs.forEach(m => m.remove()); marqueurs.clear(); etatPastilles.tour = null;
+  marqueurs.forEach(m => m.remove()); marqueurs.clear();
   visibles().forEach(lieu => {
     const choisie = lieu === etat.choisi;
     const m = L.marker([lieu.lat, lieu.lon], { icon: icone(lieu, choisie), title: lieu.nom, keyboard: false, zIndexOffset: choisie ? 500 : 0 })
       .addTo(carte).on('click', e => toucherPastille(e, lieu));
     marqueurs.set(lieu.id, m);
   });
+  calerNoms();
 }
 
-/* Filtres : une puce par catégorie, sur une ligne qui défile. */
+/* Filtres : « Tout », figée à gauche et toujours visible, puis une puce par catégorie sur une ligne qui défile.
+   Toucher une puce filtre sa catégorie. Retoucher la puce active enlève le filtre, comme « Tout ». */
 function marquerFiltre() {
-  const nav = $('filtres');
-  nav.querySelectorAll('.puce').forEach(b => {
+  const liste = $('filtres').querySelector('.defile');
+  $('filtres').querySelectorAll('.puce').forEach(b => {
     const active = b.categorie === etat.filtre;
     b.setAttribute('aria-pressed', String(active));
-    // La puce active est ramenée au milieu de la barre : elle reste visible même en bout de liste.
-    if (active) nav.scrollLeft = b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2;
+    // La puce active est ramenée au milieu de la ligne qui défile : elle reste visible même en bout de liste.
+    if (active && liste && b.parentNode === liste) liste.scrollLeft = b.offsetLeft - (liste.clientWidth - b.offsetWidth) / 2;
   });
 }
 function dessinerFiltres() {
-  const nav = $('filtres'); nav.textContent = '';
+  const nav = $('filtres'), liste = el('div', 'defile'); nav.textContent = '';
   const ajouter = (nom, couleur) => {
-    const b = el('button', 'puce'); b.categorie = nom;
+    const b = el('button', nom ? 'puce' : 'puce tout'); b.categorie = nom;
     if (couleur) { const i = el('i'); i.style.background = couleur; b.append(i); }
     b.append(el('span', '', nom || 'Tout'));
     b.onclick = () => {
-      etat.filtre = nom; marquerFiltre();
-      /* Le filtre masque le lieu dont la fiche est ouverte : la fiche se ferme. Un itinéraire en cours, lui, continue. */
-      if (etat.choisi && !itineraireEnCours() && !visibles().includes(etat.choisi)) fermerPanneau();
-      dessinerPastilles(); if (etat.autourActif) autourDeMoi();
+      etat.filtre = nom === etat.filtre ? null : nom; marquerFiltre();
+      /* Le filtre masque le lieu dont la fiche est ouverte : la fiche se ferme (pas celle du logement, qui est hors
+         filtres). Pareil pour la liste « Plusieurs lieux ici », dont des lieux peuvent être masqués. Un itinéraire en
+         cours, lui, continue. */
+      if (!itineraireEnCours() && ((etat.choisi && etat.choisi.id !== 'logement' && !visibles().includes(etat.choisi)) || $('corps').classList.contains('plusieurs'))) fermerPanneau();
+      dessinerPastilles(); if (etat.autourActif) autourDeMoi(); else if (listeAffichee()) voirListe(); // la liste ouverte suit le filtre
     };
-    nav.append(b);
+    (nom ? liste : nav).append(b);
   };
   ajouter(null);
   Object.keys(etat.couleur).forEach(c => ajouter(c, etat.couleur[c]));
+  nav.append(liste);
   marquerFiltre();
 }
 
 /* ===== 15-panneau.js ===== */
 /* Panneau du bas : deux hauteurs (moyenne et grande), geste de tirer, fermeture, cadrage de la carte au-dessus du panneau.
    On tire la poignée ou l'en-tête. Le contenu (#corps) défile tout seul : aucun geste de tirer n'y est branché,
-   donc faire défiler un texte long ne déplace jamais le panneau. */
+   donc faire défiler un texte long ne déplace jamais le panneau.
+   Pendant un itinéraire, il existe une troisième hauteur, réduite (l'en-tête seul) : tirer le panneau vers le bas le
+   réduit au lieu de le fermer, pour dégager la carte sans rien effacer. */
 const volet = $('panneau');
 const poignee = el('button'); poignee.id = 'poignee'; poignee.type = 'button';
 poignee.setAttribute('aria-label', 'Agrandir le panneau');
@@ -337,19 +448,33 @@ function voletNet() {
 /* Hauteurs en pixels pour le contenu du moment : [moyenne, grande]. */
 function hauteursPanneau() {
   if (volet.classList.contains('anime')) voletNet();
-  const grand = volet.classList.contains('grand'), libre = volet.classList.contains('libre'), forcee = volet.style.height;
-  volet.classList.remove('libre'); volet.style.height = '';
+  const grand = volet.classList.contains('grand'), reduit = volet.classList.contains('reduit'), libre = volet.classList.contains('libre'), forcee = volet.style.height;
+  volet.classList.remove('libre', 'reduit'); volet.style.height = '';
   volet.classList.remove('grand'); const moyenne = volet.offsetHeight;
   volet.classList.add('grand'); const grande = volet.offsetHeight;
-  volet.classList.toggle('grand', grand); volet.classList.toggle('libre', libre); volet.style.height = forcee;
+  volet.classList.toggle('grand', grand); volet.classList.toggle('reduit', reduit); volet.classList.toggle('libre', libre); volet.style.height = forcee;
   return [moyenne, Math.max(moyenne, grande)];
 }
 
-/* nom : 'moyenne' ou 'grande'. depuis : hauteur de départ en pixels, si on veut une animation. */
+/* Donne au CSS la hauteur du panneau (--volet) : les boutons ronds (position, fond de carte) se tiennent juste
+   au-dessus de lui, et montent avec lui. Quand il ne reste pas la place de les empiler sous les filtres (panneau en
+   grande hauteur), ils se mettent côte à côte. */
+function calerVolet() {
+  const racine = document.documentElement, h = voletOuvert() ? volet.offsetHeight : 0;
+  racine.style.setProperty('--volet', h + 'px');
+  const libre = racine.clientHeight - $('barre').offsetHeight - h - $('filtres').getBoundingClientRect().bottom;
+  racine.classList.toggle('boutons-en-ligne', libre < 2 * 46 + 10 + 12 + 8);
+}
+if (window.ResizeObserver) new ResizeObserver(calerVolet).observe(volet); // suit aussi le panneau pendant qu'on le tire
+
+/* nom : 'moyenne', 'grande' ou 'reduite' (l'en-tête seul, pendant un itinéraire). depuis : hauteur de départ en
+   pixels, si on veut une animation. */
 function reglerHauteur(nom, depuis) {
   voletNet();
   volet.classList.toggle('grand', nom === 'grande');
+  volet.classList.toggle('reduit', nom === 'reduite');
   poignee.setAttribute('aria-label', nom === 'grande' ? 'Réduire le panneau' : 'Agrandir le panneau');
+  if (itineraireAffiche()) itiAfficher(); // réduit, l'en-tête porte la distance qui reste
   if (depuis == null || !voletOuvert()) return;
   const vers = volet.offsetHeight;
   if (Math.abs(vers - depuis) < 2) return;
@@ -367,22 +492,31 @@ function ouvrirPanneau(titre, sous) {
   arreterVeilleListe();
   $('titre').textContent = titre; $('sous').textContent = sous || '';
   const corps = $('corps');
-  corps.textContent = ''; corps.scrollTop = 0; corps.classList.remove('fiche');
-  /* La hauteur choisie est gardée tant que le panneau reste ouvert (liste, fiche, retour à la liste).
-     Quand c'est un itinéraire qui prend le panneau : retour à la hauteur moyenne pour laisser voir la carte.
-     On ne se fie pas à etat.trace : le tracé n'est dessiné qu'après l'ouverture du panneau, et il n'y en a pas
-     quand on est trop loin. */
-  if (!dejaOuvert || itineraireEnCours()) reglerHauteur('moyenne');
-  volet.classList.add('ouvert');
+  corps.textContent = ''; corps.scrollTop = 0; corps.className = '';
+  volet.style.removeProperty('--infos'); // hauteur demandée par une fiche pour ses informations pratiques (40-fiche.js)
+  /* La hauteur choisie est gardée tant que le panneau reste ouvert (liste, fiche, retour à la liste). Un panneau
+     réduit reprend la hauteur moyenne : on vient de lui demander de montrer quelque chose.
+     Quand c'est un itinéraire qui prend le panneau, c'est lui qui revient à la hauteur moyenne (itiPanneau). */
+  if (!dejaOuvert || volet.classList.contains('reduit')) reglerHauteur('moyenne');
+  volet.classList.add('ouvert'); calerVolet();
   return corps;
 }
 
+/* Ferme ce que le panneau montre. Pendant un itinéraire, fermer une fiche ou une liste ramène au panneau de
+   l'itinéraire : le tracé ne s'efface que par « Effacer l'itinéraire », par la croix de son propre panneau, ou par
+   le lancement d'un autre itinéraire. */
 function fermerPanneau() {
+  if (itineraireTrace() && !itineraireAffiche()) {
+    if (etat.zone) { etat.zone.remove(); etat.zone = null; }
+    etat.autourActif = false; arreterVeilleListe(); oublierListe();
+    itiRevenir(); return;
+  }
   const etaitOuvert = voletOuvert();
   if (voletPrise) voletPrise.annule = true;
   clearTimeout(voletFin); voletFin = null;
   volet.classList.remove('ouvert', 'anime');
   if (etaitOuvert) { volet.classList.add('sortie'); voletFin = setTimeout(voletNet, 240); } // glisse sous la barre, puis disparaît
+  calerVolet();
   choisir(null); effacerTrace();
   if (etat.zone) { etat.zone.remove(); etat.zone = null; }
   etat.autourActif = false;
@@ -395,7 +529,7 @@ volet.addEventListener('pointerdown', e => {
   if (!voletOuvert() || voletPrise || !voletPoigne(e) || (e.pointerType === 'mouse' && e.button)) return;
   const [moyenne, grande] = hauteursPanneau();
   voletPrise = {
-    id: e.pointerId, y0: e.clientY, h0: volet.offsetHeight, moyenne, grande,
+    id: e.pointerId, y0: e.clientY, h0: volet.offsetHeight, moyenne, grande, reduit: volet.classList.contains('reduit'),
     mini: poignee.offsetHeight + $('entete').offsetHeight, bouge: false, y: e.clientY, t: e.timeStamp, v: 0,
   };
   try { volet.setPointerCapture(e.pointerId); } catch (err) { /* sans capture, le geste marche quand même au doigt */ }
@@ -405,7 +539,7 @@ volet.addEventListener('pointermove', e => {
   const dy = e.clientY - g.y0;
   if (!g.bouge) {
     if (Math.abs(dy) < 10) return;
-    g.bouge = true; voletNet(); volet.classList.add('libre');
+    g.bouge = true; voletNet(); volet.classList.remove('reduit'); volet.classList.add('libre'); // tiré depuis la hauteur réduite : le contenu revient sous le doigt
   }
   const dt = e.timeStamp - g.t;
   if (dt > 0) { g.v = g.v * .5 + ((e.clientY - g.y) / dt) * .5; g.y = e.clientY; g.t = e.timeStamp; } // pixels par milliseconde, positif vers le bas
@@ -420,17 +554,22 @@ function voletLache(e) {
   if (!g.bouge) return; // simple toucher : c'est le clic qui change la hauteur
   voletLacheA = e.timeStamp;
   const h = volet.offsetHeight, milieu = (g.moyenne + g.grande) / 2;
-  if (e.type === 'pointercancel') { reglerHauteur(g.h0 > milieu ? 'grande' : 'moyenne', h); return; }
+  if (e.type === 'pointercancel') { reglerHauteur(g.reduit ? 'reduite' : g.h0 > milieu ? 'grande' : 'moyenne', h); return; }
   const v = e.timeStamp - g.t > 120 ? 0 : g.v; // doigt arrêté avant de lâcher : pas d'élan
-  if (h < g.moyenne - Math.min(90, g.moyenne * .3) || (v > .5 && h < g.moyenne - 10)) { fermerPanneau(); return; }
-  reglerHauteur(v < -.5 ? 'grande' : v > .5 ? 'moyenne' : h > milieu ? 'grande' : 'moyenne', h);
+  if (v < -.5) { reglerHauteur(g.reduit ? 'moyenne' : 'grande', h); return; } // geste vif vers le haut : un cran de plus
+  if (h < g.moyenne - Math.min(90, g.moyenne * .3) || (v > .5 && h < g.moyenne - 10)) {
+    /* Tiré vers le bas. Pendant un itinéraire le panneau se réduit, sans rien effacer. Sinon il se ferme. */
+    if (itineraireTrace()) reglerHauteur('reduite', h); else fermerPanneau();
+    return;
+  }
+  reglerHauteur(v > .5 ? 'moyenne' : h > milieu ? 'grande' : 'moyenne', h);
 }
 volet.addEventListener('pointerup', voletLache);
 volet.addEventListener('pointercancel', voletLache);
 /* Toucher la poignée ou l'en-tête sans tirer : passe d'une hauteur à l'autre. */
 volet.addEventListener('click', e => {
   if (!voletOuvert() || !voletPoigne(e) || e.timeStamp - voletLacheA < 400) return;
-  reglerHauteur(volet.classList.contains('grand') ? 'moyenne' : 'grande', volet.offsetHeight);
+  reglerHauteur(volet.classList.contains('grand') || volet.classList.contains('reduit') ? 'moyenne' : 'grande', volet.offsetHeight);
 });
 
 function choisir(lieu) {
@@ -448,11 +587,11 @@ function basCarte() {
   if (!voletOuvert()) return $('barre').offsetHeight;
   return $('barre').offsetHeight + Math.min(volet.offsetHeight, hauteursPanneau()[0]);
 }
-/* Haut de l'écran pris par ce qui est réellement affiché, en pixels : filtres, bandeau « lieux d'essai », bouton de
-   position, et les avis (fond de carte, position) si avecAvis. Un élément masqué ne compte pas. */
+/* Haut de l'écran pris par ce qui est réellement affiché, en pixels : filtres, bandeau « lieux d'essai », et les
+   avis (fond de carte, position) si avecAvis. Un élément masqué ne compte pas. */
 function hautCarte(avecAvis) {
   const bas = e => { const r = e.getBoundingClientRect(); return r.height ? r.bottom : 0; };
-  return Math.max(bas($('filtres')), bas($('essai')), bas($('moi')), avecAvis ? bas(zoneAvis) : 0);
+  return Math.max(bas($('filtres')), bas($('essai')), avecAvis ? bas(zoneAvis) : 0);
 }
 /* Marges haute et basse de la partie de carte qu'on voit. dessus : pixels à garder en plus en haut, pour ce qui se
    dessine au-dessus des limites à cadrer (le marqueur d'arrivée). Toujours au moins 120 px de carte entre les deux
@@ -463,13 +602,14 @@ function margesCarte(dessus) {
   if (haut + bas > libre) haut = Math.max(hautCarte(false) + plus, libre - bas);
   return { haut, bas: Math.max(0, Math.min(bas, libre - haut)) };
 }
+/* À droite, 70 px de marge : les boutons ronds (position, fond) tiennent le coin en bas à droite de la carte visible. */
 function cadrer(limites, dessus) {
   const m = margesCarte(dessus);
-  carte.fitBounds(limites, { paddingTopLeft: [24, m.haut], paddingBottomRight: [24, m.bas], maxZoom: 18 });
+  carte.fitBounds(limites, { paddingTopLeft: [24, m.haut], paddingBottomRight: [70, m.bas], maxZoom: 18 });
 }
 
 /* ===== 20-position.js ===== */
-/* Position GPS : point bleu, bouton « me situer » (position inconnue, connue, suivi actif), avis en clair. */
+/* Position GPS : point bleu, bouton « me situer » (position inconnue, recherche en cours, connue, suivi actif), avis en clair. */
 const LOIN_DE_FLORENCE = 5000; // mètres depuis CENTRE : au-delà, on le dit
 const PEU_PRECIS = 100;        // mètres : au-delà, la position est annoncée comme peu précise
 const RECHERCHE = 'Recherche de ta position…';
@@ -477,14 +617,19 @@ let pointMoi, cercleMoi;
 let veilleGps = null, veilleEnErreur = false, gardeGps = null;
 let suiviActif = false, recentrageVoulu = false, demandeEnCours = false, carteEnZoom = false;
 
-/* Bouton : trois états visibles, plus une marque quand la localisation est refusée. */
+/* Bouton : trois états visibles, plus une marque quand la localisation est refusée, et un anneau qui tourne tant
+   qu'une recherche de position est attendue (bouton lui-même, « Autour de moi » ou un itinéraire) : jusqu'à la
+   réponse du téléphone ou l'échec. */
 function majBoutonMoi() {
-  const b = $('moi'), e = suiviActif ? 'suivi' : etat.moi ? 'connue' : 'inconnue';
+  const b = $('moi'), e = suiviActif ? 'suivi' : etat.moi ? 'connue' : 'inconnue', cherche = !etat.moi && attente.length > 0;
   b.dataset.etat = e;
   b.classList.toggle('ok', !!etat.moi);
-  b.classList.toggle('refus', !etat.moi && etat.geoRefusee);
+  b.classList.toggle('cherche', cherche);
+  b.classList.toggle('refus', !etat.moi && etat.geoRefusee && !cherche);
   b.setAttribute('aria-pressed', String(suiviActif));
+  b.setAttribute('aria-busy', String(cherche));
   b.setAttribute('aria-label', e === 'suivi' ? 'La carte suit ma position' : e === 'connue' ? 'Recentrer la carte sur ma position'
+    : cherche ? 'Recherche de ta position en cours'
     : etat.geoRefusee ? 'Localisation refusée. Appuie pour savoir comment l\'autoriser' : 'Me situer sur la carte');
 }
 function afficherMoi() {
@@ -522,12 +667,12 @@ function expliquerEchec(err) {
 
 /* Suivi de la position. `apres` est appelé une fois : sans argument si une position est connue, avec l'erreur sinon. */
 let attente = [];
-function prevenir(err) { clearTimeout(gardeGps); gardeGps = null; const a = attente; attente = []; a.forEach(f => f(err)); }
+function prevenir(err) { clearTimeout(gardeGps); gardeGps = null; const a = attente; attente = []; majBoutonMoi(); a.forEach(f => f(err)); }
 function arreterVeille() { if (veilleGps !== null) navigator.geolocation.clearWatch(veilleGps); veilleGps = null; veilleEnErreur = false; }
 function suivrePosition(apres) {
   if (!navigator.geolocation) { message('Ce navigateur ne donne pas la position.'); if (apres) apres({ code: 0 }); return; }
   if (etat.moi) { if (apres) apres(); return; }
-  if (apres) attente.push(apres);
+  if (apres) { attente.push(apres); majBoutonMoi(); } // quelqu'un attend la position : le bouton le montre
   if (attente.length && !gardeGps) gardeGps = setTimeout(() => { veilleEnErreur = true; prevenir({ code: 3 }); }, 20000); // le téléphone ne répond pas du tout
   if (veilleGps !== null && veilleEnErreur) arreterVeille(); // nouvelle demande après un échec : on repart de zéro
   if (veilleGps !== null) return;
@@ -635,11 +780,22 @@ function textesListe(surMoi, nombre) {
   const loin = loinDeFlorence();
   return {
     titre: (surMoi ? 'Autour de moi, ' : 'Autour du centre, ') + texteRayon(),
-    sous: (surMoi ? '' : (loin ? 'Tu es à ' + loin + ' de Florence' : 'Position indisponible') + ' : recherche autour du centre de la carte. ') +
+    sous: (surMoi ? '' : (loin ? 'Tu es à ' + loin + ' de Florence' : etat.geoRefusee ? 'Localisation refusée' : 'Position indisponible') + ' : recherche autour du centre de la carte. ') +
+      (surMoi && etat.precision > etat.rayon ? 'Position peu précise, à ' + texteDistance(etat.precision) + ' près. ' : '') + // le cercle bleu dépasse le rayon cherché : la liste le dit aussi
       (nombre ? nombre + (nombre > 1 ? ' lieux' : ' lieu') + ', du plus proche au plus loin.' : ''),
   };
 }
 function ecrire(element, texte) { if (element.textContent !== texte) element.textContent = texte; }
+
+/* Une ligne de liste : pastille de couleur, nom, catégorie, et la distance à droite (écrite par l'appelant). */
+function ligneLieu(lieu, ouvrir) {
+  const b = el('button', 'ligne'); b.lieu = lieu;
+  const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
+  const t = el('div'); t.append(el('b', '', lieu.nom), el('span', '', lieu.categorie));
+  b.append(i, t, el('em'));
+  b.onclick = ouvrir;
+  return b;
+}
 
 /* Met les lignes de la liste à jour sur place : une ligne déjà affichée est gardée, seuls sa distance et son rang changent. */
 function remplirListe(corps, trouves) {
@@ -648,22 +804,26 @@ function remplirListe(corps, trouves) {
   trouves.forEach(({ lieu, d }, n) => {
     let b = gardees.get(lieu);
     if (b) gardees.delete(lieu);
-    else {
-      b = el('button', 'ligne'); b.lieu = lieu;
-      const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
-      const t = el('div'); t.append(el('b', '', lieu.nom), el('span', '', lieu.categorie));
-      b.append(i, t, el('em'));
-      b.onclick = () => ouvrirFiche(lieu, true);
-    }
+    else b = ligneLieu(lieu, () => ouvrirFiche(lieu, true));
     ecrire(b.lastChild, texteDistance(d));
     if (corps.children[n] !== b) corps.insertBefore(b, corps.children[n] || null);
   });
   gardees.forEach(b => b.remove());
   if (!trouves.length) {
+    /* Tant que tous les lieux ne sont pas là, la liste ne dit pas « Aucun lieu » : elle attend, et se remplit à leur arrivée (rafraichirListe). */
     const rayons = [...document.querySelectorAll('#rayons button')].map(b => Number(b.dataset.r));
-    corps.append(el('p', 'vide', 'Aucun lieu dans un rayon de ' + texteRayon() + '.' +
-      (etat.rayon < Math.max(...rayons) ? ' Essaie un rayon plus large avec les boutons du bas.' : '')));
+    corps.append(el('p', 'vide', !etat.lieuxPrets ? ($('panne-lieux') ? 'Les lieux ne se sont pas chargés.' : 'Chargement des lieux…')
+      : 'Aucun lieu' + (etat.filtre ? ' de la catégorie « ' + etat.filtre + ' »' : '') + ' dans un rayon de ' + texteRayon() + '.' +
+        (etat.rayon < Math.max(...rayons) ? ' Essaie un rayon plus large avec les boutons du bas.' : '')));
   }
+}
+/* Les lieux viennent d'arriver, ou de changer : la liste ouverte se remet à jour sur place, sans toucher à la carte. */
+function rafraichirListe() {
+  if (!etat.autourActif || !listeCentre || !$('panneau').classList.contains('ouvert')) return;
+  const corps = $('corps'), defile = corps.scrollTop, trouves = lieuxAutour(listeCentre), t = textesListe(listeSurMoi, trouves.length);
+  ecrire($('titre'), t.titre); ecrire($('sous'), t.sous);
+  remplirListe(corps, trouves);
+  corps.scrollTop = defile;
 }
 
 function autourDeMoi() {
@@ -673,7 +833,7 @@ function autourDeMoi() {
   const centre = surMoi ? etat.moi.slice() : listeCentre || centreVisible();
   const trouves = lieuxAutour(centre);
 
-  choisir(null); effacerTrace(); etat.autourActif = true;
+  itiLacher(); choisir(null); etat.autourActif = true; // un itinéraire en cours reste tracé : la croix de la liste y ramène
   if (etat.zone) etat.zone.remove();
   etat.zone = L.circle(centre, { radius: etat.rayon, color: '#B4472E', weight: 2, dashArray: '6 6', fillOpacity: .06, interactive: false }).addTo(carte);
 
@@ -715,8 +875,11 @@ $('corps').addEventListener('scroll', () => { listeGeste = Date.now(); }, { pass
 $('autour').onclick = () => {
   oublierListe();
   if (etat.moi || etat.geoRefusee) { autourDeMoi(); return; }
-  message('Recherche de ta position…');
-  suivrePosition(() => autourDeMoi());
+  message(RECHERCHE);
+  suivrePosition(() => {
+    if ($('message').textContent === RECHERCHE) $('message').style.display = 'none'; // la réponse est là : l'annonce ne reste pas posée sur la liste
+    autourDeMoi();
+  });
 };
 
 /* Rayon : gardé d'une visite à l'autre. */
@@ -734,276 +897,4 @@ try {
   const garde = Number(localStorage.getItem(CLE_RAYON));
   if ([...document.querySelectorAll('#rayons button')].some(b => Number(b.dataset.r) === garde)) reglerRayon(garde);
 } catch (err) { /* stockage indisponible : rayon par défaut */ }
-
-/* ===== 40-fiche.js ===== */
-/* Fiche d'un lieu : description en paragraphes, horaires et prix sur plusieurs lignes, lien vers la source. */
-
-/* Lignes non vides d'un champ des données. Tableau vide si le champ est vide. */
-function lignesChamp(valeur) {
-  if (Array.isArray(valeur)) valeur = valeur.join('\n');
-  if (typeof valeur !== 'string' && typeof valeur !== 'number') return [];
-  return String(valeur).split(/\r\n?|\n/).map(t => t.trim()).filter(Boolean);
-}
-/* Adresse du lien « Source » : seulement si elle commence par https:// et qu'elle est bien formée. */
-function adresseSource(valeur) {
-  const texte = typeof valeur === 'string' ? valeur.trim() : '';
-  if (!texte.startsWith('https://') || /\s/.test(texte)) return null;
-  try { const u = new URL(texte); return u.protocol === 'https:' && u.hostname ? u.href : null; } catch (err) { return null; }
-}
-
-function ouvrirFiche(lieu, depuisListe) {
-  const defileListe = depuisListe ? $('corps').scrollTop : 0; // pour retrouver la liste au même endroit
-  effacerTrace(); choisir(lieu);
-  if (!depuisListe) {
-    if (etat.zone) { etat.zone.remove(); etat.zone = null; }
-    oublierListe();
-  }
-  etat.autourActif = false;
-  const d = etat.moi ? distance(etat.moi, [lieu.lat, lieu.lon]) : null;
-  const corps = ouvrirPanneau(lieu.nom, d != null ? 'À ' + texteDistance(d) + ' de toi, à vol d\'oiseau' : '');
-  corps.classList.add('fiche');
-
-  const cat = el('div', 'cat'); const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
-  cat.append(i, lieu.categorie); corps.append(cat);
-
-  // Informations pratiques d'abord (adresse, horaires, prix), puis la description. Une rubrique vide n'est pas affichée.
-  const dl = el('dl', 'infos');
-  [['Adresse', lieu.adresse], ['Horaires', lieu.horaires], ['Prix', lieu.prix]].forEach(([nom, valeur]) => {
-    const lignes = lignesChamp(valeur); if (!lignes.length) return;
-    const dd = el('dd');
-    lignes.forEach(t => dd.append(el('div', '', t)));
-    const champ = el('div', 'champ');
-    champ.append(el('dt', '', nom), dd); dl.append(champ);
-  });
-  if (dl.children.length) corps.append(dl);
-
-  const paragraphes = lignesChamp(lieu.description);
-  if (paragraphes.length) {
-    const desc = el('div', 'desc');
-    paragraphes.forEach(t => desc.append(el('p', '', t)));
-    corps.append(desc);
-  }
-
-  const adresse = adresseSource(lieu.source);
-  if (adresse) {
-    const a = el('a', 'source', 'Source');
-    a.href = adresse; a.target = '_blank'; a.rel = 'noopener noreferrer';
-    corps.append(a);
-  }
-
-  /* Boutons toujours sous le pouce, même quand le texte est long. */
-  const actions = el('div', 'actions');
-  if (depuisListe) {
-    const r = el('button', 'action clair', 'Retour à la liste');
-    r.onclick = () => { autourDeMoi(); $('corps').scrollTop = defileListe; };
-    actions.append(r);
-  }
-  const b = el('button', 'action', 'Itinéraire à pied');
-  b.onclick = () => itineraire(lieu, b);
-  actions.append(b);
-  corps.append(actions);
-
-  const z = carte.getZoom();
-  carte.panTo(carte.unproject(carte.project([lieu.lat, lieu.lon], z).add([0, basCarte() / 2 - 30]), z));
-}
-
-/* ===== 50-itineraire.js ===== */
-/* Itinéraire à pied : tracé, distance et durée restantes, recalcul après écart, repli en ligne droite.
-   Les autres fichiers n'appellent que itineraire(lieu, bouton) et effacerTrace(). */
-const iti = {
-  /* Réglages */
-  ARRIVEE: 25, ECART: 40, TROP_LOIN: 30000,                   // mètres
-  PAS: 1000, DELAI: 8000,                                     // ms : rythme du suivi, attente maximale du service
-  ENTRE_REQUETES: 1200, RECALCUL: 10000, NOUVEL_ESSAI: 30000, // ms entre deux requêtes au service
-  /* État */
-  jeton: 0,        // change à chaque effacement : ce qui était en attente s'abandonne
-  derniere: 0,     // heure de la dernière requête au service (début, puis fin)
-  requete: null,   // requête en cours (une seule à la fois)
-  minuteur: null,  // suivi de la position, actif seulement pendant un itinéraire
-  lieu: null, mode: null, // mode : 'rues', 'droite', 'arrive' ou 'loin'
-  route: null, ici: null, metres: 0, secondes: 0, ecarte: false,
-  traits: [], fort: null, suite: null, note: null,
-};
-
-/* Vrai dès qu'un itinéraire est demandé pour le panneau et jusqu'à son effacement : tracé par les rues, ligne droite,
-   arrivée, ou « trop loin » (sans tracé). Sert à 15-panneau.js (hauteur du panneau) et à 10-pastilles.js (filtres). */
-function itineraireEnCours() { return !!iti.lieu; }
-
-/* Arrête tout : minuteur, requête en cours, tracé. Appelé aussi par fermerPanneau(), ouvrirFiche() et autourDeMoi(). */
-function effacerTrace() {
-  iti.jeton++;
-  if (iti.minuteur) { clearInterval(iti.minuteur); iti.minuteur = null; }
-  if (iti.requete) { iti.requete.abort(); iti.requete = null; }
-  iti.lieu = iti.mode = iti.route = null; iti.traits = []; iti.ecarte = false;
-  if (etat.trace) { etat.trace.remove(); etat.trace = null; }
-}
-
-/* Interroge le service. Rend un tracé prêt à l'emploi, ou null s'il n'y a rien d'utilisable
-   (pas de réponse, erreur, réponse illisible, tracé vide, attente trop longue, requête annulée). */
-async function itiDemander(depart, arrivee) {
-  const arret = new AbortController(); iti.requete = arret;
-  const delai = setTimeout(() => arret.abort(), iti.DELAI);
-  const c = x => +x.toFixed(6);
-  const url = `${SERVICE_ITINERAIRE}${c(depart[1])},${c(depart[0])};${c(arrivee[1])},${c(arrivee[0])}?overview=full&geometries=geojson`;
-  iti.derniere = Date.now();
-  try {
-    const rep = await fetch(url, { signal: arret.signal });
-    if (!rep.ok) return null;
-    const json = JSON.parse(await rep.text());
-    const route = json && json.code === 'Ok' && Array.isArray(json.routes) ? json.routes[0] : null;
-    const coords = route && route.geometry && route.geometry.coordinates;
-    if (!Array.isArray(coords) || coords.length < 2) return null;
-    if (!coords.every(p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]))) return null;
-    if (!Number.isFinite(route.distance) || !Number.isFinite(route.duration) || route.distance < 0 || route.duration < 0) return null;
-    const points = coords.map(p => [p[1], p[0]]), cumul = [0];
-    for (let i = 1; i < points.length; i++) cumul.push(cumul[i - 1] + distance(points[i - 1], points[i]));
-    return { points, cumul, longueur: cumul[cumul.length - 1], metres: route.distance, secondes: route.duration };
-  } catch (e) {
-    return null;
-  } finally {
-    clearTimeout(delai); iti.derniere = Date.now();
-    if (iti.requete === arret) iti.requete = null;
-  }
-}
-
-/* Projette une position sur le tracé : écart au tracé et longueur qui reste le long du tracé, en mètres. */
-function itiProjeter(route, moi) {
-  const ky = 6371000 * Math.PI / 180, kx = ky * Math.cos(moi[0] * Math.PI / 180);
-  let ecart = Infinity, reste = 0;
-  for (let i = 1; i < route.points.length; i++) {
-    const a = route.points[i - 1], b = route.points[i];
-    const ax = (a[1] - moi[1]) * kx, ay = (a[0] - moi[0]) * ky;
-    const dx = (b[1] - a[1]) * kx, dy = (b[0] - a[0]) * ky, l2 = dx * dx + dy * dy;
-    const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
-    const e = Math.hypot(ax + t * dx, ay + t * dy);
-    if (e < ecart) { ecart = e; reste = route.longueur - route.cumul[i - 1] - t * (route.cumul[i] - route.cumul[i - 1]); }
-  }
-  return { ecart, reste };
-}
-
-/* Dessine le tracé (trait plein par les rues, pointillé en ligne droite) et le marqueur d'arrivée. */
-function itiDessiner() {
-  if (etat.trace) etat.trace.remove();
-  const arrivee = [iti.lieu.lat, iti.lieu.lon], rues = iti.mode === 'rues';
-  const points = rues ? iti.route.points : [iti.ici, arrivee];
-  const style = { className: 'iti-trait', lineCap: 'round', lineJoin: 'round', dashArray: rues ? null : '1 13', interactive: false };
-  iti.traits = [
-    L.polyline(points, { ...style, color: '#fff', weight: 10, opacity: .9 }),
-    L.polyline(points, { ...style, color: '#1D4FBF', weight: 6, opacity: 1 }),
-  ];
-  const drapeau = L.marker(arrivee, {
-    interactive: false, keyboard: false, zIndexOffset: 900,
-    icon: L.divIcon({
-      className: 'iti-arrivee', iconSize: [34, 44], iconAnchor: [17, 43],
-      html: '<svg viewBox="0 0 34 44" width="34" height="44" aria-hidden="true"><path d="M17 42C17 42 31 27 31 16A14 14 0 1 0 3 16C3 27 17 42 17 42Z" fill="#2A2320" stroke="#fff" stroke-width="2.5"/><path d="M12.5 8.5v15M12.5 9l10.5 4-10.5 4z" fill="#fff" stroke="#fff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>',
-    }),
-  });
-  etat.trace = L.featureGroup([...iti.traits, drapeau]).addTo(carte);
-}
-
-/* Contenu du panneau : une ligne distance et durée, une mention si besoin, deux boutons. */
-function itiPanneau(lieu, libelleFermer) {
-  const corps = ouvrirPanneau('Vers ' + lieu.nom, '');
-  const ligne = el('p'); ligne.id = 'trajet';
-  iti.fort = el('b'); iti.suite = el('span'); ligne.append(iti.fort, iti.suite);
-  iti.note = el('p', 'iti-note');
-  const boutons = el('div', 'iti-boutons');
-  const fiche = el('button', 'action', 'Voir la fiche'); fiche.onclick = () => ouvrirFiche(lieu);
-  const fermer = el('button', 'action clair', libelleFermer); fermer.onclick = fermerPanneau;
-  boutons.append(fiche, fermer);
-  corps.append(ligne, iti.note, boutons);
-}
-function itiAfficher() {
-  let fort = texteDistance(iti.metres), suite = '', note = '', alerte = false;
-  if (iti.mode === 'arrive') fort = 'Tu es arrivé.';
-  else if (iti.mode === 'rues') {
-    suite = ', environ ' + texteDuree(iti.secondes / 60) + ' à pied';
-    if (iti.ecarte) note = 'Tu t\'écartes du tracé : nouveau calcul.';
-  } else if (iti.mode === 'droite') {
-    suite = ' à vol d\'oiseau, environ ' + texteDuree(iti.secondes / 60);
-    note = 'Ligne droite, durée estimée : le service d\'itinéraire ne répond pas.';
-    alerte = true;
-  } else {
-    fort = Math.round(iti.metres / 1000) + ' km'; suite = ' à vol d\'oiseau';
-    note = 'Tu es trop loin : l\'itinéraire à pied n\'a de sens que sur place.';
-  }
-  if (iti.fort.textContent !== fort) iti.fort.textContent = fort;
-  if (iti.suite.textContent !== suite) iti.suite.textContent = suite;
-  if (iti.note.textContent !== note) iti.note.textContent = note;
-  iti.note.classList.toggle('alerte', alerte);
-}
-
-/* Suivi, une fois par seconde pendant un itinéraire : reste à parcourir, arrivée, écart, nouvel essai du service. */
-function itiSuivre() {
-  if (!iti.lieu) return;
-  if (!iti.fort.isConnected) { effacerTrace(); return; } // le panneau montre autre chose : on arrête tout
-  if (etat.moi) iti.ici = etat.moi.slice();
-  const moi = iti.ici, arrivee = [iti.lieu.lat, iti.lieu.lon], direct = distance(moi, arrivee);
-  const rues = iti.mode === 'rues';
-  const fin = rues ? distance(moi, iti.route.points[iti.route.points.length - 1]) : Infinity;
-
-  if (direct <= iti.ARRIVEE || fin <= iti.ARRIVEE) { // arrivé : au lieu, ou au bout du tracé
-    iti.jeton++; iti.mode = 'arrive'; iti.ecarte = false;
-    clearInterval(iti.minuteur); iti.minuteur = null;
-    if (iti.requete) { iti.requete.abort(); iti.requete = null; }
-    itiAfficher(); return;
-  }
-  let attente;
-  if (rues) {
-    const p = itiProjeter(iti.route, moi), part = iti.route.longueur > 1 ? p.reste / iti.route.longueur : 0;
-    iti.metres = iti.route.metres * part; iti.secondes = iti.route.secondes * part;
-    iti.ecarte = p.ecart > Math.max(iti.ECART, etat.precision || 0);
-    attente = iti.ecarte ? iti.RECALCUL : Infinity;
-  } else {
-    iti.metres = direct; iti.secondes = direct / METRES_PAR_MINUTE * 60; iti.ecarte = false;
-    iti.traits.forEach(t => t.setLatLngs([moi, arrivee]));
-    attente = iti.NOUVEL_ESSAI;
-  }
-  itiAfficher();
-  if (!iti.requete && Date.now() - iti.derniere >= attente) itiRecalculer();
-}
-async function itiRecalculer() {
-  const jeton = iti.jeton, depart = iti.ici.slice();
-  const route = await itiDemander(depart, [iti.lieu.lat, iti.lieu.lon]);
-  if (jeton !== iti.jeton) return; // effacé ou arrivé entre-temps
-  iti.route = route; iti.mode = route ? 'rues' : 'droite';
-  itiDessiner(); itiSuivre();
-}
-
-async function itineraire(lieu, bouton) {
-  effacerTrace();
-  const jeton = iti.jeton, libelle = bouton ? bouton.textContent : '';
-  const occupe = texte => { if (bouton) { bouton.disabled = !!texte; bouton.textContent = texte || libelle; } };
-  if (!etat.moi) {
-    occupe('Recherche de ta position…');
-    suivrePosition(err => {
-      occupe();
-      if (jeton !== iti.jeton) return;
-      if (etat.moi) itineraire(lieu, bouton);
-      else if (err && err.code === 1) message('Position refusée. Autorise la localisation pour ce site dans les réglages du navigateur.');
-      else if (err && err.code === 0) message('Ce navigateur ne donne pas la position.');
-      else message('Position introuvable pour l\'instant. Réessaie dans un moment.');
-    });
-    return;
-  }
-  const depart = etat.moi.slice(), arrivee = [lieu.lat, lieu.lon], direct = distance(depart, arrivee);
-  if (direct > iti.TROP_LOIN) { // trop loin : pas de requête, pas de tracé
-    iti.lieu = lieu; iti.mode = 'loin'; iti.metres = direct;
-    itiPanneau(lieu, 'Fermer'); itiAfficher(); return;
-  }
-  let route = null;
-  if (direct > iti.ARRIVEE) {
-    occupe('Calcul de l\'itinéraire…');
-    const attendre = iti.ENTRE_REQUETES - (Date.now() - iti.derniere);
-    if (attendre > 0) await new Promise(suite => setTimeout(suite, attendre));
-    if (jeton === iti.jeton) route = await itiDemander(depart, arrivee);
-    occupe();
-    if (jeton !== iti.jeton) return; // effacé pendant le calcul
-  }
-  iti.lieu = lieu; iti.ici = depart; iti.route = route; iti.mode = route ? 'rues' : 'droite';
-  itiPanneau(lieu, 'Effacer l\'itinéraire'); itiDessiner();
-  iti.minuteur = setInterval(itiSuivre, iti.PAS);
-  itiSuivre();
-  cadrer(etat.trace.getBounds(), 44); // 44 px de plus en haut : le marqueur d'arrivée se dessine au-dessus du lieu
-}
 
