@@ -739,23 +739,23 @@ function ouvrirFiche(lieu, depuisListe) {
   const cat = el('div', 'cat'); const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
   cat.append(i, lieu.categorie); corps.append(cat);
 
+  // Informations pratiques d'abord (adresse, horaires, prix), puis la description. Une rubrique vide n'est pas affichée.
+  const dl = el('dl', 'infos');
+  [['Adresse', lieu.adresse], ['Horaires', lieu.horaires], ['Prix', lieu.prix]].forEach(([nom, valeur]) => {
+    const lignes = lignesChamp(valeur); if (!lignes.length) return;
+    const dd = el('dd');
+    lignes.forEach(t => dd.append(el('div', '', t)));
+    const champ = el('div', 'champ');
+    champ.append(el('dt', '', nom), dd); dl.append(champ);
+  });
+  if (dl.children.length) corps.append(dl);
+
   const paragraphes = lignesChamp(lieu.description);
   if (paragraphes.length) {
     const desc = el('div', 'desc');
     paragraphes.forEach(t => desc.append(el('p', '', t)));
     corps.append(desc);
   }
-
-  const champs = [['Horaires', lieu.horaires], ['Prix', lieu.prix]];
-  if (!paragraphes.length) champs.unshift(['Description', '']);
-  const dl = el('dl', 'infos');
-  champs.forEach(([nom, valeur]) => {
-    const lignes = lignesChamp(valeur), dd = el('dd', lignes.length ? '' : 'manque', lignes.length ? null : 'Non renseigné');
-    lignes.forEach(t => dd.append(el('div', '', t)));
-    const champ = el('div', lignes.length ? 'champ' : 'champ court'); // champ vide : nom et « Non renseigné » sur une seule ligne
-    champ.append(el('dt', '', nom), dd); dl.append(champ);
-  });
-  corps.append(dl);
 
   const adresse = adresseSource(lieu.source);
   if (adresse) {
@@ -1005,7 +1005,7 @@ function preparerLieux(liste) {
     const source = texteLieu(brut.source);
     lieux.push({
       ...brut, id, nom, lat, lon, categorie: texteLieu(brut.categorie) || 'Autre',
-      description: texteLieu(brut.description), horaires: texteLieu(brut.horaires), prix: texteLieu(brut.prix),
+      description: texteLieu(brut.description), horaires: texteLieu(brut.horaires), prix: texteLieu(brut.prix), adresse: texteLieu(brut.adresse),
       source: source.startsWith('https://') ? source : '',
     });
   });
@@ -1054,6 +1054,21 @@ async function chargerLieux() {
   try { data = JSON.parse(texte); } catch (e) { /* traité juste dessous */ }
   if (!data || !Array.isArray(data.lieux)) {
     panneLieux('Le fichier des lieux est illisible.', 'Il faut corriger lieux.json, puis réessayer.'); return;
+  }
+  // Fichier de lieux en plusieurs morceaux : lieux.json peut lister d'autres fichiers dans « suite ».
+  if (Array.isArray(data.suite) && data.suite.length) {
+    try {
+      const morceaux = await Promise.all(data.suite.map(async f => {
+        const r = await fetch(String(f), { cache: 'no-cache' });
+        if (!r.ok) throw new Error(String(f));
+        const d = await r.json();
+        if (!d || !Array.isArray(d.lieux)) throw new Error(String(f));
+        return d.lieux;
+      }));
+      data.lieux = data.lieux.concat(...morceaux);
+    } catch (e) {
+      panneLieux('Une partie des lieux ne s\'est pas chargée.', 'Vérifie ta connexion, puis réessaie.'); return;
+    }
   }
   const { lieux, ignores } = preparerLieux(data.lieux);
   if (!lieux.length) {
