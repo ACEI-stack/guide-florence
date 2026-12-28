@@ -93,6 +93,11 @@ dd.manque{color:var(--gris);font-style:italic}
   padding:10px 14px;border-radius:12px;background:var(--encre);color:var(--creme);font-size:14px;line-height:1.35;display:none;text-align:center;
   pointer-events:none} /* le message ne prend jamais le toucher : un bouton passé dessous reste utilisable */
 
+/* Bouton de choix du fond de carte, sous le bouton de position */
+#fond{position:fixed;right:12px;top:calc(120px + var(--haut));z-index:500;width:46px;height:46px;border-radius:50%;
+  background:var(--creme);border:1px solid var(--trait);box-shadow:0 1px 5px rgba(42,35,32,.25);display:grid;place-items:center}
+#fond svg{width:22px;height:22px;stroke:var(--gris);fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+
 /* 10-pastilles.css */
 /* Lot données et pastilles : pastilles, barre des catégories, panne de chargement. */
 
@@ -251,6 +256,7 @@ dl.infos{display:block;margin:12px 0 0;padding-top:2px;border-top:1px solid var(
      et son greffon Leaflet. En différé : l'appli démarre sans les attendre et s'en passe s'ils manquent (05-carte.js). -->
 <script defer src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
 <script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
-<script src="app-1.js?v=12281138"></script>
+<script src="app-1.js?v=12281220"></script>
+<script src="app-2.js?v=12281220"></script>
 </body>
 </html>
