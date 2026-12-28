@@ -9,6 +9,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Florence">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css">
 <style>
 /* 00-base.css */
 :root{
@@ -85,13 +86,137 @@ dd.manque{color:var(--gris);font-style:italic}
 #trajet{font-size:15px;line-height:1.45;margin:10px 0 12px}
 #trajet b{font-size:19px}
 
-/* Pastilles */
-.pastille{width:16px;height:16px;margin:5px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(42,35,32,.6)}
-.pastille.choisie{transform:scale(1.4);box-shadow:0 0 0 2px var(--encre),0 2px 8px rgba(42,35,32,.6)}
+/* Point de position (les pastilles des lieux sont dans 10-pastilles.css) */
 .point-moi{width:18px;height:18px;border-radius:50%;background:var(--bleu);border:3px solid #fff;box-shadow:0 0 0 2px rgba(47,111,219,.35),0 1px 4px rgba(0,0,0,.4)}
 
-#message{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(88px + var(--bas));z-index:900;max-width:88vw;
-  padding:10px 14px;border-radius:12px;background:var(--encre);color:var(--creme);font-size:14px;line-height:1.35;display:none;text-align:center}
+#message{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(88px + var(--bas));z-index:900;width:max-content;max-width:88vw;
+  padding:10px 14px;border-radius:12px;background:var(--encre);color:var(--creme);font-size:14px;line-height:1.35;display:none;text-align:center;
+  pointer-events:none} /* le message ne prend jamais le toucher : un bouton passé dessous reste utilisable */
+
+/* 10-pastilles.css */
+/* Lot données et pastilles : pastilles, barre des catégories, panne de chargement. */
+
+/* Pastilles : zone tactile transparente de 44 px, rond dessiné de 10 à 16 px selon le zoom (variables posées par
+   calerPastilles). La pastille choisie garde sa pleine taille, agrandie à 22 px (16 × 1,375) et cerclée, à tous les zooms. */
+#map{--pastille:16px;--lisere:2px}
+.zone-pastille{display:grid;place-items:center;border-radius:50%}
+.pastille{width:var(--pastille);height:var(--pastille);margin:0;border-radius:50%;border:var(--lisere) solid #fff;
+  box-shadow:0 0 0 1px rgba(42,35,32,.45),0 1px 3px rgba(42,35,32,.35)}
+.pastille.choisie{width:16px;height:16px;border-width:2px;transform:scale(1.375);
+  box-shadow:0 0 0 3px var(--encre),0 2px 8px rgba(42,35,32,.6)}
+
+/* Barre des catégories : puces de 44 px de haut, noms longs coupés proprement, puce active bien marquée. */
+#filtres{padding:calc(8px + var(--haut)) 12px 8px}
+.puce{min-height:44px;max-width:64vw}
+.puce span{overflow:hidden;text-overflow:ellipsis}
+.puce[aria-pressed="true"]{box-shadow:0 0 0 2px var(--creme),0 1px 6px rgba(42,35,32,.45)}
+.puce[aria-pressed="true"] i{box-shadow:0 0 0 2px var(--creme)}
+
+/* Panne de chargement des lieux */
+#panne-lieux{position:fixed;left:16px;right:16px;top:50%;transform:translateY(-50%);z-index:700;
+  padding:18px;border-radius:16px;background:var(--creme);border:1px solid var(--trait);box-shadow:0 4px 22px rgba(42,35,32,.3);text-align:center}
+#panne-lieux b{display:block;font-family:var(--serif);font-size:19px;line-height:1.25}
+#panne-lieux p{margin:8px 0 14px;font-size:14.5px;line-height:1.45;color:var(--gris)}
+#panne-lieux button{display:block;width:100%;min-height:50px;border-radius:14px;background:var(--encre);color:var(--creme);font-weight:700;font-size:15.5px}
+#panne-lieux button[disabled]{background:#CFC6B8;color:#fff}
+
+/* 20-position.css */
+/* Lot « carte et position ». */
+
+/* Gestes : pas de zoom de la page entière (pincement, double appui), pas de « tirer pour rafraîchir », pas de rebond.
+   Les listes gardent leur défilement (pan-x pan-y). La carte gère elle-même ses gestes (Leaflet). */
+html,body{touch-action:pan-x pan-y;overscroll-behavior:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+#map,#moi{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+
+/* Bouton « me situer » : position inconnue (gris), connue (bleu, point plein), suivi actif (bouton bleu plein) */
+#moi{transition:background-color .15s,border-color .15s}
+#moi svg circle{transition:fill .15s}
+#moi[data-etat="connue"] svg{stroke:var(--bleu)}
+#moi[data-etat="connue"] svg circle{fill:var(--bleu)}
+#moi[data-etat="suivi"]{background:var(--bleu);border-color:var(--bleu)}
+#moi[data-etat="suivi"] svg{stroke:#fff}
+#moi[data-etat="suivi"] svg circle{fill:#fff}
+#moi:active{filter:brightness(.94)}
+/* Localisation refusée : petite marque sur le bouton, l'explication s'ouvre à l'appui */
+#moi.refus::after{content:"!";position:absolute;top:-3px;right:-3px;box-sizing:border-box;width:20px;height:20px;border-radius:50%;
+  background:var(--terre);color:#fff;border:2px solid var(--creme);font-size:12px;font-weight:700;line-height:16px;text-align:center}
+
+/* Zone d'avis : sous le bandeau « lieux d'essai » et le bouton (hauteur calculée en JavaScript), sous le panneau en profondeur */
+#avis{position:fixed;left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px));
+  top:calc(116px + var(--haut));z-index:500;display:flex;flex-direction:column;align-items:flex-start;gap:8px;pointer-events:none}
+#avis>*{pointer-events:auto}
+#avis>[hidden]{display:none}
+
+/* Avis de position : localisation refusée, loin de Florence */
+#avis-position{display:flex;align-items:flex-start;gap:4px;width:100%;padding:6px 4px 6px 14px;border-radius:12px;
+  background:var(--creme);border:1px solid var(--trait);box-shadow:0 2px 10px rgba(42,35,32,.25)}
+#avis-position .bloc{flex:1;min-width:0;padding:6px 0}
+#avis-position p{margin:0;font-size:14px;line-height:1.4}
+#avis-position .aller{display:block;margin-top:8px;min-height:44px;padding:0 16px;border-radius:12px;
+  background:var(--encre);color:var(--creme);font-weight:700;font-size:14.5px}
+#avis-position .clore{flex:none;width:44px;height:44px;font-size:22px;line-height:1;color:var(--gris)}
+
+/* Avis du fond de carte : discret, on ne peut pas le toucher */
+#avis>#avis-fond{pointer-events:none;max-width:100%;padding:6px 11px;border-radius:10px;
+  background:rgba(42,35,32,.84);color:var(--creme);font-size:12.5px;line-height:1.3}
+
+/* 30-panneau-fiche.css */
+/* Panneau du bas : hauteur moyenne (au plus la moitié de l'écran, moins si le contenu est court) et grande hauteur (jusque sous les filtres). */
+#panneau{max-height:50vh;max-height:50dvh;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+#panneau.ouvert{animation:volet-monte .18s ease-out}
+#panneau.grand{max-height:none;height:calc(100vh - var(--barre,71px) - var(--haut) - 64px);height:calc(100dvh - var(--barre,71px) - var(--haut) - 64px)}
+#panneau.libre{max-height:none}
+#panneau.anime{transition:height .2s cubic-bezier(.2,.8,.2,1)}
+#panneau.sortie{display:flex;pointer-events:none;transform:translateY(calc(100% + 24px));transition:transform .2s ease-in}
+@keyframes volet-monte{from{transform:translateY(28px);opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  #panneau.ouvert{animation:none}
+  #panneau.anime,#panneau.sortie{transition:none}
+}
+
+/* Poignée et en-tête : c'est par là qu'on tire le panneau. */
+#poignee{position:relative;flex:none;display:block;width:100%;height:22px;border-radius:18px 18px 0 0;touch-action:none;cursor:grab}
+#poignee::before{content:"";position:absolute;left:50%;top:9px;width:42px;height:5px;margin-left:-21px;border-radius:3px;background:#BFB29B}
+#entete{flex:none;padding:0 12px 10px 18px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;cursor:grab}
+#titre{overflow-wrap:anywhere}
+#fermer{width:44px;height:44px;cursor:pointer}
+
+/* Contenu : c'est lui qui défile, et lui seul. */
+#corps{flex:1 1 auto;min-height:0;overscroll-behavior:contain;touch-action:pan-y;overflow-anchor:none}
+#corps.fiche{padding-bottom:0}
+
+/* Liste « autour de moi » */
+.ligne div{flex:1;min-width:0;overflow-wrap:anywhere}
+.ligne em{white-space:nowrap}
+
+/* Fiche */
+.cat{margin:10px 0 0}
+.desc{margin:10px 0 0;font-size:16px;line-height:1.55;white-space:normal;overflow-wrap:anywhere}
+.desc p{margin:0 0 .7em}
+.desc p:last-child{margin-bottom:0}
+dl.infos{display:block;margin:12px 0 0;padding-top:2px;border-top:1px solid var(--trait);font-size:15.5px;line-height:1.45}
+.infos .champ{margin-top:10px}
+.infos .champ.court{display:flex;align-items:baseline;gap:12px}
+.infos dt{font-size:12px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--gris)}
+.infos .court dt{flex:none;min-width:96px}
+.infos dd{margin:3px 0 0;white-space:normal;overflow-wrap:anywhere}
+.infos .court dd{margin:0}
+.infos dd div{padding-left:.9em;text-indent:-.9em}
+.infos dd div+div{margin-top:3px}
+.source{display:inline-flex;align-items:center;min-height:44px;margin-top:6px;padding-right:14px;font-size:13px;color:var(--gris);text-decoration:underline;text-underline-offset:3px}
+.actions{position:sticky;bottom:0;display:flex;gap:8px;margin:12px -18px 0;padding:8px 18px 12px;background:var(--creme);border-top:1px solid var(--trait)}
+.actions .action{flex:1 1 0;width:auto;min-width:0;margin:0;padding:6px 10px;font-size:15px;line-height:1.2}
+
+/* 50-itineraire.css */
+/* Itinéraire à pied : contenu compact du panneau, marqueur d'arrivée. */
+#trajet{margin:8px 0 10px;font-size:16px;line-height:1.3}
+#trajet b{font-size:23px;font-weight:700}
+.iti-note{margin:0 0 10px;font-size:13px;line-height:1.4;color:var(--gris)}
+.iti-note:empty{display:none}
+.iti-note.alerte{padding:7px 10px;border-radius:10px;background:#FFF3C9;border:1px solid #E5CC7A;color:var(--encre)}
+.iti-boutons{display:flex;gap:8px}
+.iti-boutons .action,.iti-boutons .action.clair{flex:1 1 0;width:auto;min-width:0;min-height:48px;margin:0;padding:0 6px;font-size:15px}
+.iti-arrivee svg{display:block;overflow:visible;filter:drop-shadow(0 2px 3px rgba(42,35,32,.5))}
 </style>
 </head>
 <body>
@@ -122,279 +247,10 @@ dd.manque{color:var(--gris);font-style:italic}
 <div id="message" role="status"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script>
-/* ===== 00-noyau.js ===== */
-/* Guide de Florence. Les lieux sont dans lieux.json, rien d'autre à modifier pour mettre la data à jour. */
-
-const CENTRE = [43.7696, 11.2558];
-const COULEURS = ['#B4472E', '#2E5A88', '#5F6F3A', '#C8902B', '#7A3E65', '#2D7F7A', '#8A5A3C', '#555B66'];
-const SERVICE_ITINERAIRE = 'https://routing.openstreetmap.de/routed-foot/route/v1/foot/';
-const METRES_PAR_MINUTE = 75; // marche, pour l'estimation en ligne droite
-
-const $ = id => document.getElementById(id);
-const etat = {
-  lieux: [], couleur: {}, filtre: null, rayon: 200,
-  moi: null, precision: null, geoRefusee: false,
-  choisi: null, zone: null, trace: null, autourActif: false,
-};
-const marqueurs = new Map();
-
-/* Outils */
-function distance(a, b) { // mètres, formule de haversine
-  const R = 6371000, rad = Math.PI / 180;
-  const dLat = (b[0] - a[0]) * rad, dLon = (b[1] - a[1]) * rad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * rad) * Math.cos(b[0] * rad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
-}
-function texteDistance(m) {
-  return m < 1000 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(1).replace('.', ',') + ' km';
-}
-function texteDuree(minutes) {
-  const m = Math.max(1, Math.round(minutes));
-  return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0');
-}
-function el(balise, classe, texte) {
-  const e = document.createElement(balise);
-  if (classe) e.className = classe;
-  if (texte != null) e.textContent = texte;
-  return e;
-}
-let minuterie;
-function message(texte) {
-  const m = $('message');
-  m.textContent = texte; m.style.display = 'block';
-  clearTimeout(minuterie); minuterie = setTimeout(() => (m.style.display = 'none'), 4200);
-}
-const visibles = () => etat.lieux.filter(l => !etat.filtre || l.categorie === etat.filtre);
-
-/* ===== 05-carte.js ===== */
-/* Carte : création et fond de carte. */
-const carte = L.map('map', { zoomControl: false }).setView(CENTRE, 15);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-}).addTo(carte);
-
-/* ===== 10-pastilles.js ===== */
-/* Pastilles et filtres de catégories. */
-function icone(lieu, choisie) {
-  return L.divIcon({
-    className: '', iconSize: [26, 26], iconAnchor: [13, 13],
-    html: `<div class="pastille${choisie ? ' choisie' : ''}" style="background:${etat.couleur[lieu.categorie]}"></div>`,
-  });
-}
-function dessinerPastilles() {
-  marqueurs.forEach(m => m.remove()); marqueurs.clear();
-  visibles().forEach(lieu => {
-    const m = L.marker([lieu.lat, lieu.lon], { icon: icone(lieu, lieu === etat.choisi), title: lieu.nom, keyboard: false })
-      .addTo(carte).on('click', () => ouvrirFiche(lieu));
-    marqueurs.set(lieu.id, m);
-  });
-}
-function dessinerFiltres() {
-  const nav = $('filtres'); nav.textContent = '';
-  const ajouter = (nom, couleur) => {
-    const b = el('button', 'puce');
-    if (couleur) { const i = el('i'); i.style.background = couleur; b.append(i); }
-    b.append(nom || 'Tout');
-    b.setAttribute('aria-pressed', String(etat.filtre === nom));
-    b.onclick = () => { etat.filtre = nom; dessinerFiltres(); dessinerPastilles(); if (etat.autourActif) autourDeMoi(); };
-    nav.append(b);
-  };
-  ajouter(null);
-  Object.keys(etat.couleur).forEach(c => ajouter(c, etat.couleur[c]));
-}
-
-/* ===== 15-panneau.js ===== */
-/* Panneau du bas : ouverture, fermeture, cadrage de la carte au-dessus du panneau. */
-function ouvrirPanneau(titre, sous) {
-  $('titre').textContent = titre; $('sous').textContent = sous || '';
-  $('corps').textContent = ''; $('corps').scrollTop = 0;
-  $('panneau').classList.add('ouvert');
-  return $('corps');
-}
-function fermerPanneau() {
-  $('panneau').classList.remove('ouvert');
-  choisir(null); effacerTrace();
-  if (etat.zone) { etat.zone.remove(); etat.zone = null; }
-  etat.autourActif = false;
-}
-$('fermer').onclick = fermerPanneau;
-
-function choisir(lieu) {
-  const avant = etat.choisi; etat.choisi = lieu;
-  [avant, lieu].forEach(l => { if (l && marqueurs.has(l.id)) marqueurs.get(l.id).setIcon(icone(l, l === lieu)).setZIndexOffset(l === lieu ? 500 : 0); });
-}
-
-function basOccupe() {
-  return $('barre').offsetHeight + ($('panneau').classList.contains('ouvert') ? $('panneau').offsetHeight : 0);
-}
-function cadrer(limites) {
-  carte.fitBounds(limites, { paddingTopLeft: [24, 80], paddingBottomRight: [24, basOccupe() + 16], maxZoom: 18 });
-}
-
-/* ===== 20-position.js ===== */
-/* Position GPS. */
-let pointMoi, cercleMoi, suivi = null;
-function afficherMoi() {
-  if (!etat.moi) return;
-  if (!pointMoi) {
-    cercleMoi = L.circle(etat.moi, { radius: etat.precision || 0, color: '#2F6FDB', weight: 1, fillOpacity: .1, interactive: false }).addTo(carte);
-    pointMoi = L.marker(etat.moi, { icon: L.divIcon({ className: '', iconSize: [18, 18], iconAnchor: [9, 9], html: '<div class="point-moi"></div>' }), interactive: false, zIndexOffset: 1000 }).addTo(carte);
-  } else {
-    pointMoi.setLatLng(etat.moi); cercleMoi.setLatLng(etat.moi).setRadius(etat.precision || 0);
-  }
-  $('moi').classList.add('ok');
-}
-let attente = [];
-function prevenir(err) { const a = attente; attente = []; a.forEach(f => f(err)); }
-function suivrePosition(apres) {
-  if (!navigator.geolocation) { message('Ce navigateur ne donne pas la position.'); if (apres) apres({ code: 0 }); return; }
-  if (etat.moi) { if (apres) apres(); return; }
-  if (apres) attente.push(apres);
-  if (suivi !== null) return;
-  suivi = navigator.geolocation.watchPosition(p => {
-    etat.moi = [p.coords.latitude, p.coords.longitude]; etat.precision = p.coords.accuracy; etat.geoRefusee = false;
-    afficherMoi(); prevenir();
-  }, err => {
-    if (err.code === 1) { etat.geoRefusee = true; navigator.geolocation.clearWatch(suivi); suivi = null; }
-    prevenir(err);
-  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
-}
-$('moi').onclick = () => {
-  if (etat.moi) { carte.setView(etat.moi, Math.max(carte.getZoom(), 17)); return; }
-  message('Recherche de ta position…');
-  suivrePosition(err => {
-    if (etat.moi) carte.setView(etat.moi, 17);
-    else message(err && err.code === 1 ? 'Position refusée. Autorise la localisation pour ce site dans les réglages du navigateur.' : 'Position introuvable pour l\'instant.');
-  });
-};
-
-/* ===== 30-autour.js ===== */
-/* Autour de moi : liste des lieux dans le rayon. */
-function autourDeMoi() {
-  const centre = etat.moi || [carte.getCenter().lat, carte.getCenter().lng];
-  const trouves = visibles().map(l => ({ lieu: l, d: distance(centre, [l.lat, l.lon]) }))
-    .filter(x => x.d <= etat.rayon).sort((a, b) => a.d - b.d);
-
-  choisir(null); effacerTrace(); etat.autourActif = true;
-  if (etat.zone) etat.zone.remove();
-  etat.zone = L.circle(centre, { radius: etat.rayon, color: '#B4472E', weight: 2, dashArray: '6 6', fillOpacity: .06, interactive: false }).addTo(carte);
-
-  const rayon = texteDistance(etat.rayon);
-  const sous = (etat.moi ? '' : 'Position indisponible : recherche autour du centre de la carte. ') +
-    (trouves.length ? trouves.length + (trouves.length > 1 ? ' lieux' : ' lieu') + ', du plus proche au plus loin.' : '');
-  const corps = ouvrirPanneau((etat.moi ? 'Autour de moi, ' : 'Autour du centre, ') + rayon, sous);
-
-  if (!trouves.length) corps.append(el('p', 'vide', 'Aucun lieu dans un rayon de ' + rayon + '. Essaie un rayon plus large avec les boutons du bas.'));
-  trouves.forEach(({ lieu, d }) => {
-    const b = el('button', 'ligne');
-    const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
-    const t = el('div'); t.append(el('b', '', lieu.nom), el('span', '', lieu.categorie));
-    b.append(i, t, el('em', '', texteDistance(d)));
-    b.onclick = () => ouvrirFiche(lieu, true);
-    corps.append(b);
-  });
-  cadrer(etat.zone.getBounds());
-}
-$('autour').onclick = () => {
-  if (etat.moi || etat.geoRefusee) { autourDeMoi(); return; }
-  message('Recherche de ta position…');
-  suivrePosition(() => autourDeMoi());
-};
-$('rayons').onclick = e => {
-  const b = e.target.closest('button'); if (!b) return;
-  etat.rayon = Number(b.dataset.r);
-  document.querySelectorAll('#rayons button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-  if (etat.autourActif) autourDeMoi();
-};
-
-/* ===== 40-fiche.js ===== */
-/* Fiche d'un lieu. */
-function ouvrirFiche(lieu, depuisListe) {
-  effacerTrace(); choisir(lieu);
-  if (!depuisListe && etat.zone) { etat.zone.remove(); etat.zone = null; }
-  etat.autourActif = false;
-  const d = etat.moi ? distance(etat.moi, [lieu.lat, lieu.lon]) : null;
-  const corps = ouvrirPanneau(lieu.nom, d != null ? 'À ' + texteDistance(d) + ' de toi, à vol d\'oiseau' : '');
-
-  const cat = el('div', 'cat'); const i = el('i'); i.style.background = etat.couleur[lieu.categorie];
-  cat.append(i, lieu.categorie); corps.append(cat);
-  if (lieu.description) corps.append(el('p', 'desc', lieu.description));
-
-  const dl = el('dl');
-  [['Horaires', lieu.horaires], ['Prix', lieu.prix]].forEach(([nom, valeur]) => {
-    dl.append(el('dt', '', nom), el('dd', valeur ? '' : 'manque', valeur || 'Non renseigné'));
-  });
-  corps.append(dl);
-
-  const b = el('button', 'action', 'Itinéraire à pied');
-  b.onclick = () => itineraire(lieu, b);
-  corps.append(b);
-  if (depuisListe) {
-    const r = el('button', 'action clair', 'Retour à la liste');
-    r.onclick = autourDeMoi; corps.append(r);
-  }
-  const z = carte.getZoom();
-  carte.panTo(carte.unproject(carte.project([lieu.lat, lieu.lon], z).add([0, basOccupe() / 2 - 30]), z));
-}
-
-/* ===== 50-itineraire.js ===== */
-/* Itinéraire à pied. */
-function effacerTrace() { if (etat.trace) { etat.trace.remove(); etat.trace = null; } }
-
-async function itineraire(lieu, bouton) {
-  if (!etat.moi) {
-    bouton.disabled = true; bouton.textContent = 'Recherche de ta position…';
-    suivrePosition(err => {
-      bouton.disabled = false; bouton.textContent = 'Itinéraire à pied';
-      if (etat.moi) itineraire(lieu, bouton);
-      else message(err && err.code === 1 ? 'Position refusée : l\'itinéraire a besoin de ta localisation.' : 'Position introuvable pour l\'instant.');
-    });
-    return;
-  }
-  bouton.disabled = true; bouton.textContent = 'Calcul de l\'itinéraire…';
-  const depart = etat.moi.slice(), arrivee = [lieu.lat, lieu.lon];
-  let points, metres, minutes, parLesRues = true;
-  try {
-    const arret = new AbortController(); const delai = setTimeout(() => arret.abort(), 9000);
-    const url = `${SERVICE_ITINERAIRE}${depart[1]},${depart[0]};${arrivee[1]},${arrivee[0]}?overview=full&geometries=geojson`;
-    const rep = await fetch(url, { signal: arret.signal }); clearTimeout(delai);
-    const json = await rep.json();
-    const route = json && json.routes && json.routes[0];
-    if (!rep.ok || json.code !== 'Ok' || !route) throw new Error('pas de route');
-    points = route.geometry.coordinates.map(c => [c[1], c[0]]);
-    metres = route.distance; minutes = route.duration / 60;
-  } catch (e) {
-    parLesRues = false; points = [depart, arrivee];
-    metres = distance(depart, arrivee); minutes = metres / METRES_PAR_MINUTE;
-  }
-  effacerTrace();
-  etat.trace = L.polyline(points, { color: '#2F6FDB', weight: 5, opacity: .85, dashArray: parLesRues ? null : '4 10', lineCap: 'round', interactive: false }).addTo(carte);
-
-  const corps = ouvrirPanneau('Vers ' + lieu.nom, parLesRues ? 'Itinéraire à pied par les rues' : 'Ligne droite : le service d\'itinéraire ne répond pas');
-  const p = el('p'); p.id = 'trajet';
-  p.append(el('b', '', texteDistance(metres)), ', environ ' + texteDuree(minutes) + ' à pied');
-  corps.append(p);
-  const f = el('button', 'action', 'Voir la fiche'); f.onclick = () => ouvrirFiche(lieu);
-  const x = el('button', 'action clair', 'Effacer l\'itinéraire'); x.onclick = fermerPanneau;
-  corps.append(f, x);
-  if (!parLesRues) corps.append(el('p', 'note', 'Distance à vol d\'oiseau, durée estimée. Le trajet réel par les rues est plus long.'));
-  cadrer(etat.trace.getBounds());
-}
-
-/* ===== 90-demarrage.js ===== */
-/* Démarrage : chargement des lieux. */
-fetch('lieux.json', { cache: 'no-cache' }).then(r => r.json()).then(data => {
-  etat.lieux = (data.lieux || []).filter(l => Number.isFinite(l.lat) && Number.isFinite(l.lon) && l.nom)
-    .map((l, n) => ({ ...l, id: l.id || 'lieu-' + n, categorie: l.categorie || 'Autre' }));
-  [...new Set(etat.lieux.map(l => l.categorie))].forEach((c, n) => (etat.couleur[c] = COULEURS[n % COULEURS.length]));
-  if (data.essai) $('essai').style.display = 'block';
-  dessinerFiltres(); dessinerPastilles();
-}).catch(() => message('Les lieux n\'ont pas pu être chargés. Recharge la page.'));
-
-const caler = () => document.documentElement.style.setProperty('--barre', $('barre').offsetHeight + 'px');
-caler(); addEventListener('resize', caler);
-suivrePosition();
-</script>
+<!-- Fond de carte vectoriel : MapLibre GL 5 (dernière version à fournir un script classique, la 6 n'a que des modules)
+     et son greffon Leaflet. En différé : l'appli démarre sans les attendre et s'en passe s'ils manquent (05-carte.js). -->
+<script defer src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"></script>
+<script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<script src="app-1.js?v=12281119"></script>
 </body>
 </html>
